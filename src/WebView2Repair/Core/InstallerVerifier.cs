@@ -16,21 +16,21 @@ public static class InstallerVerifier
         {
             if (!File.Exists(path))
             {
-                detail = "文件不存在";
+                detail = Loc.T("verify_file_missing");
                 return false;
             }
 
             var fileInfo = new FileInfo(path);
             if (fileInfo.Length < 100_000)
             {
-                detail = $"文件大小异常（{fileInfo.Length} 字节）";
+                detail = Loc.F("verify_size_abnormal", fileInfo.Length);
                 return false;
             }
 
             var vi = FileVersionInfo.GetVersionInfo(path);
             if (!string.Equals(vi.CompanyName, "Microsoft Corporation", StringComparison.OrdinalIgnoreCase))
             {
-                detail = $"版本信息中的公司名称不是 Microsoft Corporation（{vi.CompanyName}）";
+                detail = Loc.F("verify_company_mismatch", vi.CompanyName ?? "");
                 return false;
             }
 
@@ -38,7 +38,7 @@ public static class InstallerVerifier
                             || (vi.FileDescription?.Contains("Microsoft Edge Update", StringComparison.OrdinalIgnoreCase) ?? false);
             if (!productOk)
             {
-                detail = $"版本信息中的产品名称异常（{vi.ProductName} / {vi.FileDescription}）";
+                detail = Loc.F("verify_product_mismatch", vi.ProductName ?? "", vi.FileDescription ?? "");
                 return false;
             }
 
@@ -49,7 +49,7 @@ public static class InstallerVerifier
             }
             catch (Exception ex)
             {
-                detail = "无法读取数字签名：" + ex.Message;
+                detail = Loc.F("verify_no_signature", ex.Message);
                 return false;
             }
 
@@ -60,7 +60,7 @@ public static class InstallerVerifier
                 if (!signerSubject.Contains("CN=Microsoft Corporation", StringComparison.OrdinalIgnoreCase) ||
                     !signerSubject.Contains("O=Microsoft Corporation", StringComparison.OrdinalIgnoreCase))
                 {
-                    detail = "签名者不是 Microsoft Corporation：" + signerSubject;
+                    detail = Loc.F("verify_signer_mismatch", signerSubject);
                     return false;
                 }
             }
@@ -68,16 +68,16 @@ public static class InstallerVerifier
             var hr = VerifyTrust(path);
             if (hr != 0)
             {
-                detail = $"WinVerifyTrust 校验失败（0x{hr:X8}）";
+                detail = Loc.F("verify_trust_failed", unchecked((uint)hr));
                 return false;
             }
 
-            detail = $"签名有效；签名者：{signerSubject}；产品：{vi.ProductName}；文件版本：{vi.FileVersion}";
+            detail = Loc.F("verify_valid", signerSubject, vi.ProductName ?? "", vi.FileVersion ?? "");
             return true;
         }
         catch (Exception ex)
         {
-            detail = "验签异常：" + ex.Message;
+            detail = Loc.F("verify_exception", ex.Message);
             return false;
         }
     }

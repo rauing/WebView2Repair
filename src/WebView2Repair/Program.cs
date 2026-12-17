@@ -12,6 +12,8 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        Loc.Initialize();
+
         // 开发/排障用：把当前 WebView2 检测状态写入文件，不修改系统。
         if (args.Length > 0 && args[0].Equals("--diagnose", StringComparison.OrdinalIgnoreCase))
         {
@@ -58,7 +60,7 @@ internal static class Program
         var autoRepair = args.Any(a => a.Equals("--repair", StringComparison.OrdinalIgnoreCase));
         if (autoRepair && !Elevation.IsElevated())
         {
-            NativeMethods.MessageBoxW(IntPtr.Zero, "需要管理员权限才能执行修复。", "WebView2 运行时修复工具",
+            NativeMethods.MessageBoxW(IntPtr.Zero, Loc.T("err_admin_required"), Loc.T("app_title"),
                 (uint)(NativeMethods.MB_OK | NativeMethods.MB_ICONERROR));
             return 1;
         }

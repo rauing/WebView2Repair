@@ -5,6 +5,7 @@ Microsoft Edge WebView2 运行时一键修复工具。面向普通用户：当 W
 - 单一 32 位（x86）可执行文件，在 Windows 10/11 的 x64 与 x86 系统上均可运行。
 - .NET 10 NativeAOT 编译，无运行时依赖，单文件约 4.4 MB。
 - 原生 Win32 界面，不依赖 WebView2 本身（避免“WebView2 坏了导致修复工具也打不开”）。
+- 界面支持简体中文 / English，可在右上角随时切换；首次运行跟随 Windows 用户显示语言，非简体中文环境默认英文。
 - 不内嵌安装包，安装器每次从微软官方链接在线下载并校验。
 
 ## 修复流程
@@ -24,8 +25,8 @@ Microsoft Edge WebView2 运行时一键修复工具。面向普通用户：当 W
 
 ## 使用
 
-1. 双击 `WebView2Repair.exe`，界面会显示当前 WebView2 状态。
-2. 点击“一键修复”，阅读确认提示后继续。
+1. 双击 `WebView2Repair.exe`，界面会显示当前 WebView2 状态；右上角可切换中文 / English。
+2. 点击“一键修复”（英文界面为 “Repair Now”），阅读确认提示后继续。
 3. 在 UAC 提权窗口中允许管理员权限（修复需要写注册表与 Program Files）。
 4. 等待下载与安装完成，按提示查看结果。
 
@@ -84,5 +85,6 @@ src/WebView2Repair/
   Core/EdgeUpdateServices.cs Edge Update 服务暂停/恢复
   Core/Elevation.cs          UAC 提权
   Core/AppLog.cs             日志与备份目录
+  Core/Localization.cs       简体中文 / English 文案与语言选择
   Core/NativeMethods.cs      Win32 P/Invoke
 ```

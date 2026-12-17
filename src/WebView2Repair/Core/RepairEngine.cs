@@ -31,29 +31,29 @@ public static class RepairEngine
             log.Info("========== WebView2 修复开始 ==========");
             log.Info($"OS: {Environment.OSVersion.VersionString}; 64BitOS={Environment.Is64BitOperatingSystem}; 64BitProcess={Environment.Is64BitProcess}; Elevated={Elevation.IsElevated()}");
             if (!Elevation.IsElevated())
-                return new RepairResult { Success = false, Message = "需要管理员权限才能执行修复。", LogPath = log.LogPath, BackupDirectory = backupDir };
+                return new RepairResult { Success = false, Message = Loc.T("err_admin_required"), LogPath = log.LogPath, BackupDirectory = backupDir };
 
             // 1. 检测
-            progress(new RepairProgress(1, TotalSteps, "正在检测 WebView2 状态…"));
+            progress(new RepairProgress(1, TotalSteps, Loc.T("progress_detect")));
             var before = WebView2Detector.Detect();
             log.Info("修复前状态：\n" + before.Summary);
             LogDetailedState(before, log);
             SaveStateSnapshot(before, backupDir, log);
 
             // 2. 备份
-            progress(new RepairProgress(2, TotalSteps, "正在备份注册表…"));
+            progress(new RepairProgress(2, TotalSteps, Loc.T("progress_backup")));
             BackupRegistry(log, backupDir);
 
             // 3. 结束占用进程
-            progress(new RepairProgress(3, TotalSteps, "正在关闭占用 WebView2 的进程…"));
+            progress(new RepairProgress(3, TotalSteps, Loc.T("progress_kill")));
             KillWebView2Processes(log);
 
             // 4. 尝试官方卸载
-            progress(new RepairProgress(4, TotalSteps, "正在卸载旧的 WebView2 运行时…"));
+            progress(new RepairProgress(4, TotalSteps, Loc.T("progress_uninstall")));
             TryUninstall(log, before);
 
             // 5. 清理残留
-            progress(new RepairProgress(5, TotalSteps, "正在清理残留文件与注册表…"));
+            progress(new RepairProgress(5, TotalSteps, Loc.T("progress_cleanup")));
             services.StopAll(log);
             try
             {
@@ -66,11 +66,11 @@ public static class RepairEngine
             }
 
             // 6. 下载并验签
-            progress(new RepairProgress(6, TotalSteps, "正在下载并验证微软官方安装程序…"));
+            progress(new RepairProgress(6, TotalSteps, Loc.T("progress_download")));
             var installerPath = DownloadAndVerifyInstaller(log);
 
             // 7. 安装
-            progress(new RepairProgress(7, TotalSteps, "正在安装 Microsoft Edge WebView2（可能需要几分钟）…"));
+            progress(new RepairProgress(7, TotalSteps, Loc.T("progress_install")));
             try
             {
                 RunInstaller(installerPath, log);
@@ -81,11 +81,11 @@ public static class RepairEngine
             }
 
             // 8. 验证
-            progress(new RepairProgress(8, TotalSteps, "正在验证修复结果…"));
+            progress(new RepairProgress(8, TotalSteps, Loc.T("progress_verify")));
             var after = WaitForHealthy(TimeSpan.FromSeconds(90), log);
             if (after.Status == RuntimeStatus.Healthy && !string.IsNullOrWhiteSpace(after.InstalledVersion))
             {
-                var message = $"已为您重新安装 Microsoft Edge WebView2 运行时，版本 {after.InstalledVersion}。";
+                var message = Loc.F("result_success", after.InstalledVersion);
                 log.Info("修复成功：" + message);
                 return new RepairResult
                 {
@@ -101,7 +101,7 @@ public static class RepairEngine
             return new RepairResult
             {
                 Success = false,
-                Message = "安装程序已运行，但仍未检测到完整的 WebView2 运行时。\n" + after.Summary,
+                Message = Loc.F("result_failed_not_detected", after.Summary),
                 LogPath = log.LogPath,
                 BackupDirectory = backupDir
             };
@@ -517,7 +517,7 @@ public static class RepairEngine
                 if (!InstallerVerifier.Verify(target, out var detail))
                 {
                     TryDeleteFile(target, log);
-                    throw new InvalidOperationException("下载的安装程序未通过微软签名验证：" + detail);
+                    throw new InvalidOperationException(Loc.F("err_download_verify_prefix", detail));
                 }
 
                 log.Info("安装程序验签通过：" + detail);
@@ -533,7 +533,7 @@ public static class RepairEngine
             }
         }
 
-        throw new InvalidOperationException("无法从微软官方获取 WebView2 安装程序，请检查网络连接后重试。\n" + lastError?.Message, lastError);
+        throw new InvalidOperationException(Loc.F("err_download_failed", lastError?.Message), lastError);
     }
 
     private static void RunInstaller(string installerPath, AppLog log)
@@ -550,7 +550,7 @@ public static class RepairEngine
         log.Info($"启动安装程序：\"{installerPath}\" /silent /install");
         using var process = Process.Start(psi);
         if (process is null)
-            throw new InvalidOperationException("无法启动下载的 WebView2 安装程序。");
+            throw new InvalidOperationException(Loc.T("err_start_installer"));
 
         log.Info($"安装程序已启动，PID={process.Id}，等待安装完成…");
         if (!process.WaitForExit(20 * 60 * 1000))

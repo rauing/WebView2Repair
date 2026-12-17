@@ -32,6 +32,11 @@ internal sealed class MainWindow : IDisposable
     private const int ButtonY = 250;
     private const int ButtonW = 456;
     private const int ButtonH = 46;
+    private const int HeaderTitleW = 372;
+    private const int LanguageX = 412;
+    private const int LanguageY = 24;
+    private const int LanguageW = 76;
+    private const int LanguageH = 26;
 
     private const uint DT_LEFT = 0x0000;
     private const uint DT_CENTER = 0x0001;
@@ -73,12 +78,14 @@ internal sealed class MainWindow : IDisposable
     private IntPtr _fontInfo;
     private IntPtr _fontButton;
     private IntPtr _fontSmall;
+    private IntPtr _fontToggle;
 
     private float _scale = 1f;
     private uint _dpi = 96;
 
     private bool _repairing;
     private bool _hover;
+    private bool _langHover;
     private bool _pressed;
     private bool _focused;
     private bool _trackingLeave;
@@ -121,7 +128,7 @@ internal sealed class MainWindow : IDisposable
 
         if (NativeMethods.RegisterClassExW(ref wc) == 0)
         {
-            NativeMethods.MessageBoxW(IntPtr.Zero, "窗口类注册失败，程序无法启动。", "WebView2 运行时修复工具",
+            NativeMethods.MessageBoxW(IntPtr.Zero, Loc.T("err_register_window"), Loc.T("app_title"),
                 (uint)(NativeMethods.MB_OK | NativeMethods.MB_ICONERROR));
             return 1;
         }
@@ -148,11 +155,11 @@ internal sealed class MainWindow : IDisposable
 
         try
         {
-            _hwnd = NativeMethods.CreateWindowExW(0, className, "WebView2 运行时修复工具", style,
+            _hwnd = NativeMethods.CreateWindowExW(0, className, Loc.T("app_title"), style,
                 x, y, width, height, IntPtr.Zero, IntPtr.Zero, hInstance, IntPtr.Zero);
             if (_hwnd == IntPtr.Zero)
             {
-                NativeMethods.MessageBoxW(IntPtr.Zero, "主窗口创建失败，程序无法启动。", "WebView2 运行时修复工具",
+                NativeMethods.MessageBoxW(IntPtr.Zero, Loc.T("err_create_window"), Loc.T("app_title"),
                     (uint)(NativeMethods.MB_OK | NativeMethods.MB_ICONERROR));
                 return 1;
             }
@@ -269,9 +276,15 @@ internal sealed class MainWindow : IDisposable
                     _trackingLeave = true;
                 }
                 var hit = IsButtonHit(lParam);
+                var langHit = !_repairing && IsLanguageArea(lParam);
                 if (hit != _hover)
                 {
                     _hover = hit;
+                    Gfx.InvalidateRect(hWnd, IntPtr.Zero, false);
+                }
+                if (langHit != _langHover)
+                {
+                    _langHover = langHit;
                     Gfx.InvalidateRect(hWnd, IntPtr.Zero, false);
                 }
                 return IntPtr.Zero;
@@ -279,14 +292,20 @@ internal sealed class MainWindow : IDisposable
 
             case 0x02A3: // WM_MOUSELEAVE
                 _trackingLeave = false;
-                if (_hover)
+                if (_hover || _langHover)
                 {
                     _hover = false;
+                    _langHover = false;
                     Gfx.InvalidateRect(hWnd, IntPtr.Zero, false);
                 }
                 return IntPtr.Zero;
 
             case WM_LBUTTONDOWN:
+                if (!_repairing && TryGetLanguageHit(lParam, out var language))
+                {
+                    SwitchLanguage(language);
+                    return IntPtr.Zero;
+                }
                 if (IsButtonHit(lParam))
                 {
                     _pressed = true;
@@ -319,7 +338,7 @@ internal sealed class MainWindow : IDisposable
                 return IntPtr.Zero;
 
             case WM_SETCURSOR:
-                if (((lParam.ToInt64() & 0xFFFF) == 1 /* HTCLIENT */) && _hover && !_repairing)
+                if (((lParam.ToInt64() & 0xFFFF) == 1 /* HTCLIENT */) && (_hover || _langHover) && !_repairing)
                 {
                     NativeMethods.SetCursor(NativeMethods.LoadCursorW(IntPtr.Zero, (IntPtr)32649 /* IDC_HAND */));
                     return (IntPtr)1;
@@ -376,7 +395,7 @@ internal sealed class MainWindow : IDisposable
             case NativeMethods.WM_CLOSE:
                 if (_repairing)
                 {
-                    NativeMethods.MessageBoxW(hWnd, "修复正在进行中，请等待完成后再关闭窗口。", "WebView2 运行时修复工具",
+                    NativeMethods.MessageBoxW(hWnd, Loc.T("err_repair_in_progress_close"), Loc.T("app_title"),
                         (uint)(NativeMethods.MB_OK | NativeMethods.MB_ICONINFORMATION));
                     return IntPtr.Zero;
                 }
@@ -400,6 +419,46 @@ internal sealed class MainWindow : IDisposable
         var x = unchecked((short)(packed & 0xFFFF));
         var y = unchecked((short)((packed >> 16) & 0xFFFF));
         return x >= S(ButtonX) && x < S(ButtonX + ButtonW) && y >= S(ButtonY) && y < S(ButtonY + ButtonH);
+    }
+
+    private bool IsLanguageArea(IntPtr lParam)
+    {
+        var packed = lParam.ToInt64();
+        var x = unchecked((short)(packed & 0xFFFF));
+        var y = unchecked((short)((packed >> 16) & 0xFFFF));
+        return x >= S(LanguageX) && x < S(LanguageX + LanguageW) &&
+               y >= S(LanguageY) && y < S(LanguageY + LanguageH);
+    }
+
+    private bool TryGetLanguageHit(IntPtr lParam, out AppLanguage language)
+    {
+        language = Loc.Current;
+        if (!IsLanguageArea(lParam))
+            return false;
+        var packed = lParam.ToInt64();
+        var x = unchecked((short)(packed & 0xFFFF));
+        var lx = S(LanguageX);
+        var mid = lx + S(LanguageW) / 2;
+        language = x < mid ? AppLanguage.ChineseSimplified : AppLanguage.English;
+        return true;
+    }
+
+    private void SwitchLanguage(AppLanguage language)
+    {
+        if (_repairing || language == Loc.Current)
+            return;
+        Loc.SetLanguage(language);
+        try
+        {
+            _detection = WebView2Detector.Detect();
+        }
+        catch
+        {
+            // 忽略刷新失败
+        }
+        if (_hwnd != IntPtr.Zero)
+            NativeMethods.SetWindowTextW(_hwnd, Loc.T("app_title"));
+        Gfx.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
 
     private uint StatusDotColor()
@@ -452,6 +511,15 @@ internal sealed class MainWindow : IDisposable
                     : ColorAccent;
         Gfx.FillRound(g, bx, by, bw, bh, S(10f), buttonFill);
 
+        // 语言切换
+        int lx = S(LanguageX), ly = S(LanguageY), lw = S(LanguageW), lh = S(LanguageH);
+        Gfx.FillRound(g, lx, ly, lw, lh, S(8f), ColorTrack);
+        var selectedSegment = Loc.Current == AppLanguage.ChineseSimplified ? 0 : 1;
+        var innerPad = S(2f);
+        var segmentWidth = (lw - innerPad * 2f) / 2f;
+        Gfx.FillRound(g, lx + innerPad + selectedSegment * segmentWidth, ly + innerPad,
+            segmentWidth, lh - innerPad * 2f, S(6f), ColorAccent);
+
         // 进度条
         var percent = 0;
         if (_repairing)
@@ -474,16 +542,24 @@ internal sealed class MainWindow : IDisposable
         // 文字（GDI，ClearType）
         NativeMethods.SetBkMode(hdc, 1 /* TRANSPARENT */);
 
-        DrawTextBlock(hdc, _fontTitle, "WebView2 运行时修复工具", ColorTitle,
-            S(32), S(21), S(456), S(36), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextBlock(hdc, _fontTitle, Loc.T("heading"), ColorTitle,
+            S(32), S(21), S(HeaderTitleW), S(36), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
-        DrawTextBlock(hdc, _fontSubtitle, "修复损坏或无法卸载的 Microsoft Edge WebView2 运行时", ColorSubtitle,
+        DrawTextBlock(hdc, _fontSubtitle, Loc.T("subtitle"), ColorSubtitle,
             S(32), S(58), S(456), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 
+        // 语言切换文字
+        var midX = lx + lw / 2;
+        var zhSelected = Loc.Current == AppLanguage.ChineseSimplified;
+        DrawTextBlock(hdc, _fontToggle, Loc.T("lang_zh"), zhSelected ? 0xFFFFFFFF : ColorSubtitle,
+            lx, ly, midX - lx, lh, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextBlock(hdc, _fontToggle, Loc.T("lang_en"), zhSelected ? ColorSubtitle : 0xFFFFFFFF,
+            midX, ly, lx + lw - midX, lh, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
         // 卡片文字
-        DrawTextBlock(hdc, _fontLabel, "当前状态", ColorLabel,
+        DrawTextBlock(hdc, _fontLabel, Loc.T("status_label"), ColorLabel,
             S(48), cardY + S(11), S(300), S(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        var statusTitle = _detection?.StatusTitle ?? "正在检测…";
+        var statusTitle = _detection?.StatusTitle ?? Loc.T("status_detecting");
         var statusDetail = _detection?.StatusDetail ?? "";
         DrawTextBlock(hdc, _fontStatus, statusTitle, ColorTitle,
             S(68), cardY + S(29), S(400), S(28), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
@@ -493,7 +569,7 @@ internal sealed class MainWindow : IDisposable
         // 进度说明 / 空闲提示
         if (_repairing)
         {
-            var msg = string.IsNullOrEmpty(_progressText) ? "正在准备修复…" : _progressText;
+            var msg = string.IsNullOrEmpty(_progressText) ? Loc.T("repair_preparing") : _progressText;
             DrawTextBlock(hdc, _fontInfo, msg, ColorProgressText,
                 S(32), S(202), S(380), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
             DrawTextBlock(hdc, _fontInfo, percent + "%", ColorAccent,
@@ -501,16 +577,16 @@ internal sealed class MainWindow : IDisposable
         }
         else
         {
-            DrawTextBlock(hdc, _fontInfo, "点击“一键修复”，将自动清理并按需从微软官方重新安装。", ColorInfo,
+            DrawTextBlock(hdc, _fontInfo, Loc.T("idle_hint"), ColorInfo,
                 S(32), S(205), S(456), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
 
         // 按钮文字
-        DrawTextBlock(hdc, _fontButton, _repairing ? "正在修复…" : "一键修复", 0xFFFFFFFF,
+        DrawTextBlock(hdc, _fontButton, _repairing ? Loc.T("btn_repairing") : Loc.T("btn_repair"), 0xFFFFFFFF,
             bx, by, bw, bh, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
         // 底部提示
-        DrawTextBlock(hdc, _fontSmall, "需要管理员权限 · 自动备份注册表 · 日志位于 ProgramData\\WebView2Repair", ColorHint,
+        DrawTextBlock(hdc, _fontSmall, Loc.T("footer_hint"), ColorHint,
             S(32), S(312), S(456), S(18), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
 
@@ -537,6 +613,7 @@ internal sealed class MainWindow : IDisposable
         _fontInfo = CreateUiFont(9.5f, NativeMethods.FW_NORMAL);
         _fontButton = CreateUiFont(12f, NativeMethods.FW_SEMIBOLD);
         _fontSmall = CreateUiFont(8.5f, NativeMethods.FW_NORMAL);
+        _fontToggle = CreateUiFont(8.5f, NativeMethods.FW_SEMIBOLD);
     }
 
     private void RecreateFonts()
@@ -557,14 +634,10 @@ internal sealed class MainWindow : IDisposable
         if (_repairing)
             return;
 
-        var summary = _detection?.Summary ?? "未知";
-        var confirm = "一键修复将执行以下操作：\n\n" +
-                      "1. 关闭正在使用 WebView2 的程序；\n" +
-                      "2. 卸载并清理损坏的 Microsoft Edge WebView2 运行时（仅 WebView2 相关的注册表项与安装目录）；\n" +
-                      "3. 从微软官方下载并重新安装运行时。\n\n" +
-                      "当前状态：\n" + summary + "\n\n是否继续？";
+        var summary = _detection?.Summary ?? Loc.T("status_unknown");
+        var confirm = Loc.F("confirm_body", summary);
 
-        var ret = NativeMethods.MessageBoxW(_hwnd, confirm, "确认修复",
+        var ret = NativeMethods.MessageBoxW(_hwnd, confirm, Loc.T("confirm_title"),
             (uint)(NativeMethods.MB_YESNO | NativeMethods.MB_ICONWARNING | NativeMethods.MB_DEFBUTTON2));
         if (ret != NativeMethods.IDYES)
             return;
@@ -577,7 +650,7 @@ internal sealed class MainWindow : IDisposable
 
         if (!Elevation.RelaunchElevated("--repair"))
         {
-            NativeMethods.MessageBoxW(_hwnd, "未获得管理员权限，无法执行修复。", "WebView2 运行时修复工具",
+            NativeMethods.MessageBoxW(_hwnd, Loc.T("err_elevation_denied"), Loc.T("app_title"),
                 (uint)(NativeMethods.MB_OK | NativeMethods.MB_ICONERROR));
             return;
         }
@@ -592,18 +665,19 @@ internal sealed class MainWindow : IDisposable
 
         if (!Elevation.IsElevated())
         {
-            NativeMethods.MessageBoxW(_hwnd, "需要管理员权限才能执行修复。", "WebView2 运行时修复工具",
+            NativeMethods.MessageBoxW(_hwnd, Loc.T("err_admin_required"), Loc.T("app_title"),
                 (uint)(NativeMethods.MB_OK | NativeMethods.MB_ICONERROR));
             return;
         }
 
         _repairing = true;
         _hover = false;
+        _langHover = false;
         _pressed = false;
         _result = null;
         _progressStep = 0;
         _progressTotal = RepairEngine.TotalSteps;
-        _progressText = "正在准备修复…";
+        _progressText = Loc.T("repair_preparing");
         _progressShown = 0f;
         _progressTarget = 0f;
         Gfx.SetTimer(_hwnd, (IntPtr)1, 16, IntPtr.Zero);
@@ -636,7 +710,7 @@ internal sealed class MainWindow : IDisposable
             result = new RepairResult
             {
                 Success = false,
-                Message = "修复过程中发生未处理的错误：" + ex.Message
+                Message = Loc.T("repair_error_prefix") + ex.Message
             };
         }
 
@@ -676,16 +750,16 @@ internal sealed class MainWindow : IDisposable
         }
         else
         {
-            detail.AppendLine("修复未完成：");
+            detail.AppendLine(Loc.T("result_repair_incomplete"));
             detail.AppendLine(result.Message);
         }
         if (!string.IsNullOrWhiteSpace(result.LogPath))
-            detail.AppendLine("日志：" + result.LogPath);
+            detail.AppendLine(Loc.T("result_log_label") + result.LogPath);
         if (!string.IsNullOrWhiteSpace(result.BackupDirectory))
-            detail.AppendLine("备份：" + result.BackupDirectory);
+            detail.AppendLine(Loc.T("result_backup_label") + result.BackupDirectory);
 
         NativeMethods.MessageBoxW(_hwnd, detail.ToString().TrimEnd(),
-            result.Success ? "修复成功" : "修复失败",
+            Loc.T(result.Success ? "result_repair_success_title" : "result_repair_failed_title"),
             (uint)(NativeMethods.MB_OK | (result.Success ? NativeMethods.MB_ICONINFORMATION : NativeMethods.MB_ICONERROR)));
     }
 
@@ -704,6 +778,7 @@ internal sealed class MainWindow : IDisposable
         DeleteFont(ref _fontInfo);
         DeleteFont(ref _fontButton);
         DeleteFont(ref _fontSmall);
+        DeleteFont(ref _fontToggle);
     }
 
     private static void DeleteFont(ref IntPtr font)

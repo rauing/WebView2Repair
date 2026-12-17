@@ -40,7 +40,7 @@ public sealed class RegistrationInfo
     public bool FileExists { get; set; }
     public string? ExePath { get; set; }
 
-    public string ScopeDisplay => Probe.IsPerUser ? "当前用户" : "机器级";
+    public string ScopeDisplay => Probe.IsPerUser ? Loc.T("scope_user") : Loc.T("scope_machine");
 }
 
 public sealed class DetectionResult
@@ -269,19 +269,20 @@ public static class WebView2Detector
             case RuntimeStatus.Healthy:
             {
                 var version = complete.Select(x => x.Version).FirstOrDefault() ?? result.InstalledVersion ?? "";
-                return ("已安装且完整", string.IsNullOrWhiteSpace(version) ? "可正常使用" : $"版本 {version}");
+                return (Loc.T("status_healthy"),
+                    string.IsNullOrWhiteSpace(version) ? Loc.T("status_healthy_detail") : Loc.F("status_healthy_version", version));
             }
             case RuntimeStatus.Broken:
             {
                 var version = valid.Select(x => x.Version).FirstOrDefault();
                 return string.IsNullOrWhiteSpace(version)
-                    ? ("安装登记异常", "需要清理残留登记后重新安装")
-                    : ("安装已损坏", $"版本 {version} · 程序文件缺失，需要修复");
+                    ? (Loc.T("status_reg_invalid"), Loc.T("status_reg_invalid_detail"))
+                    : (Loc.T("status_damaged"), Loc.F("status_damaged_detail", version));
             }
             case RuntimeStatus.Residual:
-                return ("存在残留文件", "未检测到完整可用的 WebView2 运行时");
+                return (Loc.T("status_residual"), Loc.T("status_residual_detail"));
             default:
-                return ("未安装 WebView2 运行时", "点击一键修复将从微软官方下载并安装");
+                return (Loc.T("status_not_installed"), Loc.T("status_not_installed_detail"));
         }
     }
 
