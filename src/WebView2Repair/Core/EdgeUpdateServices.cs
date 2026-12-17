@@ -56,6 +56,9 @@ internal sealed class EdgeUpdateServices
                         continue;
                     }
 
+                    // 一旦发出停止请求就记录下来，即使等待超时也会在 Restore 中检查并尝试恢复。
+                    _stopped.Add(name);
+
                     var sw = Stopwatch.StartNew();
                     var stopped = false;
                     while (sw.ElapsedMilliseconds < 10_000)
@@ -70,14 +73,9 @@ internal sealed class EdgeUpdateServices
                     }
 
                     if (stopped)
-                    {
-                        _stopped.Add(name);
                         log.Info($"已临时停止服务 {name}。");
-                    }
                     else
-                    {
-                        log.Info($"等待服务 {name} 停止超时。");
-                    }
+                        log.Info($"等待服务 {name} 停止超时，稍后将尝试恢复。");
                 }
                 finally
                 {
@@ -123,9 +121,26 @@ internal sealed class EdgeUpdateServices
                     {
                         log.Info($"服务 {name} 已在运行。");
                     }
-                    else if (NativeMethods.StartServiceW(service, 0, IntPtr.Zero))
+                    else if (NativeMethods.StartServiceW(service, 0, IntPtr.Zero) ||
+                             Marshal.GetLastWin32Error() == 1056 /* ERROR_SERVICE_ALREADY_RUNNING */)
                     {
-                        log.Info($"已重新启动服务 {name}。");
+                        var sw = Stopwatch.StartNew();
+                        var running = false;
+                        while (sw.ElapsedMilliseconds < 8_000)
+                        {
+                            if (NativeMethods.QueryServiceStatus(service, out status) &&
+                                status.dwCurrentState == NativeMethods.SERVICE_RUNNING)
+                            {
+                                running = true;
+                                break;
+                            }
+                            Thread.Sleep(250);
+                        }
+
+                        if (running)
+                            log.Info($"已重新启动服务 {name}。");
+                        else
+                            log.Info($"已请求启动服务 {name}，但尚未进入运行状态（状态 {status.dwCurrentState}）。");
                     }
                     else
                     {

@@ -23,13 +23,14 @@ internal sealed class MainWindow : IDisposable
     private const uint WM_LBUTTONDOWN = 0x0201;
     private const uint WM_LBUTTONUP = 0x0202;
     private const uint WM_CAPTURECHANGED = 0x0215;
+    private const uint WM_DPICHANGED = 0x02E0;
 
     // 逻辑坐标（96 DPI）
-    private const int WindowWidth = 600;
+    private const int WindowWidth = 520;
     private const int WindowHeight = 360;
     private const int ButtonX = 32;
     private const int ButtonY = 250;
-    private const int ButtonW = 536;
+    private const int ButtonW = 456;
     private const int ButtonH = 46;
 
     private const uint DT_LEFT = 0x0000;
@@ -223,6 +224,26 @@ internal sealed class MainWindow : IDisposable
                 Paint(hWnd);
                 return IntPtr.Zero;
 
+            case WM_DPICHANGED:
+            {
+                var newDpi = (uint)((wParam.ToInt64() >> 16) & 0xFFFF);
+                if (newDpi >= 72 && newDpi <= 480)
+                {
+                    _dpi = newDpi;
+                    _scale = _dpi / 96f;
+                    RecreateFonts();
+                    if (lParam != IntPtr.Zero)
+                    {
+                        var suggested = Marshal.PtrToStructure<NativeMethods.RECT>(lParam);
+                        NativeMethods.SetWindowPos(hWnd, IntPtr.Zero, suggested.Left, suggested.Top,
+                            suggested.Right - suggested.Left, suggested.Bottom - suggested.Top,
+                            0x0004 /* SWP_NOZORDER */ | 0x0010 /* SWP_NOACTIVATE */);
+                    }
+                    Gfx.InvalidateRect(hWnd, IntPtr.Zero, false);
+                }
+                return IntPtr.Zero;
+            }
+
             case WM_SETFOCUS:
                 _focused = true;
                 Gfx.InvalidateRect(hWnd, IntPtr.Zero, false);
@@ -409,7 +430,7 @@ internal sealed class MainWindow : IDisposable
 
         // 背景与卡片
         Gfx.FillRect(g, 0, 0, clientWidth, clientHeight, ColorBackground);
-        int cardX = S(32), cardY = S(92), cardW = S(536), cardH = S(94);
+        int cardX = S(32), cardY = S(92), cardW = S(456), cardH = S(94);
         Gfx.FillRound(g, cardX, cardY, cardW, cardH, S(12f), ColorCard);
         Gfx.DrawRound(g, cardX, cardY, cardW, cardH, S(12f), ColorCardBorder, Math.Max(1f, S(1f)));
 
@@ -435,7 +456,7 @@ internal sealed class MainWindow : IDisposable
         var percent = 0;
         if (_repairing)
         {
-            int trackX = S(32), trackY = S(230), trackW = S(536), trackH = S(8);
+            int trackX = S(32), trackY = S(230), trackW = S(456), trackH = S(8);
             Gfx.FillRound(g, trackX, trackY, trackW, trackH, trackH / 2f, ColorTrack);
             percent = (int)Math.Round(_progressShown);
             if (percent > 0)
@@ -454,10 +475,10 @@ internal sealed class MainWindow : IDisposable
         NativeMethods.SetBkMode(hdc, 1 /* TRANSPARENT */);
 
         DrawTextBlock(hdc, _fontTitle, "WebView2 运行时修复工具", ColorTitle,
-            S(32), S(21), S(536), S(36), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            S(32), S(21), S(456), S(36), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
         DrawTextBlock(hdc, _fontSubtitle, "修复损坏或无法卸载的 Microsoft Edge WebView2 运行时", ColorSubtitle,
-            S(32), S(58), S(536), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            S(32), S(58), S(456), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 
         // 卡片文字
         DrawTextBlock(hdc, _fontLabel, "当前状态", ColorLabel,
@@ -465,23 +486,23 @@ internal sealed class MainWindow : IDisposable
         var statusTitle = _detection?.StatusTitle ?? "正在检测…";
         var statusDetail = _detection?.StatusDetail ?? "";
         DrawTextBlock(hdc, _fontStatus, statusTitle, ColorTitle,
-            S(68), cardY + S(29), S(488), S(28), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            S(68), cardY + S(29), S(400), S(28), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         DrawTextBlock(hdc, _fontDetail, statusDetail, ColorDetail,
-            S(68), cardY + S(57), S(488), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            S(68), cardY + S(57), S(400), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 
         // 进度说明 / 空闲提示
         if (_repairing)
         {
             var msg = string.IsNullOrEmpty(_progressText) ? "正在准备修复…" : _progressText;
             DrawTextBlock(hdc, _fontInfo, msg, ColorProgressText,
-                S(32), S(202), S(462), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+                S(32), S(202), S(380), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
             DrawTextBlock(hdc, _fontInfo, percent + "%", ColorAccent,
-                S(500), S(202), S(68), S(20), DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                S(420), S(202), S(68), S(20), DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
         else
         {
             DrawTextBlock(hdc, _fontInfo, "点击“一键修复”，将自动清理并按需从微软官方重新安装。", ColorInfo,
-                S(32), S(205), S(536), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+                S(32), S(205), S(456), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
 
         // 按钮文字
@@ -489,8 +510,8 @@ internal sealed class MainWindow : IDisposable
             bx, by, bw, bh, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
         // 底部提示
-        DrawTextBlock(hdc, _fontSmall, "需要管理员权限 · 修复前自动备份注册表 · 日志保存在 ProgramData\\WebView2Repair", ColorHint,
-            S(32), S(312), S(536), S(18), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        DrawTextBlock(hdc, _fontSmall, "需要管理员权限 · 自动备份注册表 · 日志位于 ProgramData\\WebView2Repair", ColorHint,
+            S(32), S(312), S(456), S(18), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
 
     private static void DrawTextBlock(IntPtr hdc, IntPtr font, string text, uint argb,
@@ -516,6 +537,12 @@ internal sealed class MainWindow : IDisposable
         _fontInfo = CreateUiFont(9.5f, NativeMethods.FW_NORMAL);
         _fontButton = CreateUiFont(12f, NativeMethods.FW_SEMIBOLD);
         _fontSmall = CreateUiFont(8.5f, NativeMethods.FW_NORMAL);
+    }
+
+    private void RecreateFonts()
+    {
+        DisposeFonts();
+        CreateFonts();
     }
 
     private IntPtr CreateUiFont(float pointSize, int weight)
@@ -663,6 +690,11 @@ internal sealed class MainWindow : IDisposable
     }
 
     public void Dispose()
+    {
+        DisposeFonts();
+    }
+
+    private void DisposeFonts()
     {
         DeleteFont(ref _fontTitle);
         DeleteFont(ref _fontSubtitle);

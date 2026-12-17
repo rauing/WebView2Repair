@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
 
@@ -396,7 +397,7 @@ public static class RepairEngine
                 {
                     var root = location[..^suffix.Length].TrimEnd('\\');
                     if (WebView2Detector.IsAllowedWebViewRoot(root))
-                        targets.Add(root);
+                        targets.Add(location);
                     else
                         log.Info($"跳过不在白名单内的目录：{location}");
                 }
@@ -413,8 +414,10 @@ public static class RepairEngine
             {
                 try
                 {
-                    if (Directory.Exists(root))
-                        targets.Add(root);
+                    // 仅清理运行时目录 Application，保留 Microsoft\EdgeWebView\User Data 等应用数据。
+                    var appDir = Path.Combine(root, "Application");
+                    if (Directory.Exists(appDir))
+                        targets.Add(appDir);
                 }
                 catch
                 {
@@ -453,8 +456,11 @@ public static class RepairEngine
         {
             var old = dir + ".old." + DateTime.Now.ToString("yyyyMMddHHmmss");
             Directory.Move(dir, old);
-            log.Info("目录被占用，已重命名并计划在重启后删除：" + old);
-            NativeMethods.MoveFileExW(old, null, 0x4 /* MOVEFILE_DELAY_UNTIL_REBOOT */);
+            var scheduled = NativeMethods.MoveFileExW(old, null, 0x4 /* MOVEFILE_DELAY_UNTIL_REBOOT */);
+            if (scheduled)
+                log.Info("目录被占用，已重命名并计划在重启后删除：" + old);
+            else
+                log.Info($"目录被占用，已重命名为 {old}，但计划重启后删除失败（{Marshal.GetLastWin32Error()}）。");
         }
         catch (Exception ex)
         {
@@ -493,15 +499,16 @@ public static class RepairEngine
             try
             {
                 log.Info($"下载官方引导程序（第 {attempt} 次）：{InstallerUrl}");
-                using (var client = new HttpClient { Timeout = TimeSpan.FromMinutes(5) })
+                using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5)))
+                using (var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan })
                 {
                     client.DefaultRequestHeaders.UserAgent.ParseAdd("WebView2Repair/1.0");
-                    using var response = client.GetAsync(InstallerUrl, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+                    using var response = client.GetAsync(InstallerUrl, HttpCompletionOption.ResponseHeadersRead, cts.Token).GetAwaiter().GetResult();
                     response.EnsureSuccessStatusCode();
                     log.Info($"HTTP {(int)response.StatusCode}，最终地址：{response.RequestMessage?.RequestUri}");
                     using var output = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
-                    using var input = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
-                    input.CopyTo(output);
+                    using var input = response.Content.ReadAsStreamAsync(cts.Token).GetAwaiter().GetResult();
+                    input.CopyToAsync(output, cts.Token).GetAwaiter().GetResult();
                 }
 
                 var fileInfo = new FileInfo(target);
@@ -548,7 +555,8 @@ public static class RepairEngine
         log.Info($"安装程序已启动，PID={process.Id}，等待安装完成…");
         if (!process.WaitForExit(20 * 60 * 1000))
         {
-            log.Info("等待安装程序超时（20 分钟），继续检测安装结果。");
+            log.Info("等待安装程序超时（20 分钟），结束安装进程并继续检测安装结果。");
+            try { process.Kill(entireProcessTree: true); } catch (Exception ex) { log.Info("结束安装程序进程失败：" + ex.Message); }
             return;
         }
 

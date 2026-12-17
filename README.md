@@ -12,7 +12,7 @@ Microsoft Edge WebView2 运行时一键修复工具。面向普通用户：当 W
 1. 检测机器级（32/64 位注册表视图）与当前用户级 WebView2 安装状态；任一位置存在完整可用的安装即显示“已安装且完整”，不再区分机器级或用户级。
 2. 将 WebView2 相关注册表导出备份到 `%ProgramData%\WebView2Repair\backup\<时间戳>`。
 3. 结束正在运行的 `msedgewebview2.exe` 等占用进程。
-4. 调用已安装的官方 `setup.exe --force-uninstall` 执行卸载；如仍残留，则清理 WebView2 专属 GUID 的注册表项与白名单目录（不触碰系统自带的 `C:\Windows\System32\Microsoft-Edge-WebView`）。
+4. 调用已安装的官方 `setup.exe --force-uninstall` 执行卸载；如仍残留，则清理 WebView2 专属 GUID 的注册表项与运行时目录 `Application`（保留 `%LocalAppData%\Microsoft\EdgeWebView\User Data` 等应用数据，不触碰系统自带的 `C:\Windows\System32\Microsoft-Edge-WebView`）。
 5. 临时停止 `edgeupdate` / `edgeupdatem` 服务，清理完成后恢复。
 6. 从微软官方链接 `https://go.microsoft.com/fwlink/p/?LinkId=2124703` 下载 Microsoft Edge Update Setup，并校验：
    - WinVerifyTrust 数字签名有效；

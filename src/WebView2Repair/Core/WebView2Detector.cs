@@ -143,8 +143,10 @@ public static class WebView2Detector
             {
                 try
                 {
-                    if (Directory.Exists(root))
-                        result.ResidualDirectories.Add(root);
+                    // 只检查运行时所在的 Application 子目录，避免把 %LocalAppData%\Microsoft\EdgeWebView\User Data 误判为残留。
+                    var appDir = Path.Combine(root, "Application");
+                    if (Directory.Exists(appDir))
+                        result.ResidualDirectories.Add(appDir);
                 }
                 catch
                 {
@@ -218,7 +220,7 @@ public static class WebView2Detector
         try
         {
             var exact = Path.Combine(info.Location, info.Version, "msedgewebview2.exe");
-            if (File.Exists(exact))
+            if (IsUsableExe(exact))
             {
                 info.FileExists = true;
                 info.ExePath = exact;
@@ -230,7 +232,7 @@ public static class WebView2Detector
                 foreach (var dir in Directory.EnumerateDirectories(info.Location))
                 {
                     var candidate = Path.Combine(dir, "msedgewebview2.exe");
-                    if (File.Exists(candidate))
+                    if (IsUsableExe(candidate))
                     {
                         info.FileExists = true;
                         info.ExePath = candidate;
@@ -242,6 +244,20 @@ public static class WebView2Detector
         catch
         {
             // 忽略检查错误，按文件缺失处理
+        }
+    }
+
+    private static bool IsUsableExe(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            // 正常 msedgewebview2.exe 有数 MB，过小的文件视为被截断或损坏。
+            return info.Exists && info.Length >= 500_000;
+        }
+        catch
+        {
+            return false;
         }
     }
 

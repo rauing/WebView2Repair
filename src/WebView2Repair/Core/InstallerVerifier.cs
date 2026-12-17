@@ -53,11 +53,16 @@ public static class InstallerVerifier
                 return false;
             }
 
-            if (!signer.Subject.Contains("CN=Microsoft Corporation", StringComparison.OrdinalIgnoreCase) ||
-                !signer.Subject.Contains("O=Microsoft Corporation", StringComparison.OrdinalIgnoreCase))
+            var signerSubject = "";
+            using (signer)
             {
-                detail = "签名者不是 Microsoft Corporation：" + signer.Subject;
-                return false;
+                signerSubject = signer.Subject;
+                if (!signerSubject.Contains("CN=Microsoft Corporation", StringComparison.OrdinalIgnoreCase) ||
+                    !signerSubject.Contains("O=Microsoft Corporation", StringComparison.OrdinalIgnoreCase))
+                {
+                    detail = "签名者不是 Microsoft Corporation：" + signerSubject;
+                    return false;
+                }
             }
 
             var hr = VerifyTrust(path);
@@ -67,7 +72,7 @@ public static class InstallerVerifier
                 return false;
             }
 
-            detail = $"签名有效；签名者：{signer.Subject}；产品：{vi.ProductName}；文件版本：{vi.FileVersion}";
+            detail = $"签名有效；签名者：{signerSubject}；产品：{vi.ProductName}；文件版本：{vi.FileVersion}";
             return true;
         }
         catch (Exception ex)
@@ -112,8 +117,10 @@ public static class InstallerVerifier
 
             var hr = NativeMethods.WinVerifyTrust(IntPtr.Zero, ref action, dataPtr);
 
-            data.dwStateAction = NativeMethods.WTD_STATEACTION_CLOSE;
-            Marshal.StructureToPtr(data, dataPtr, false);
+            // WinVerifyTrust 可能会在结构体中写回状态句柄，必须读回后再以 CLOSE 释放，否则会泄漏验证状态。
+            var stateData = Marshal.PtrToStructure<NativeMethods.WINTRUST_DATA>(dataPtr);
+            stateData.dwStateAction = NativeMethods.WTD_STATEACTION_CLOSE;
+            Marshal.StructureToPtr(stateData, dataPtr, false);
             NativeMethods.WinVerifyTrust(IntPtr.Zero, ref action, dataPtr);
 
             return hr;

@@ -13,7 +13,7 @@ public sealed class AppLog : IDisposable
     public AppLog()
     {
         BaseDirectory = ResolveBaseDirectory();
-        LogPath = Path.Combine(BaseDirectory, "logs", $"repair-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+        LogPath = Path.Combine(BaseDirectory, "logs", $"repair-{DateTime.Now:yyyyMMdd-HHmmss-fff}.log");
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!);
@@ -38,9 +38,9 @@ public sealed class AppLog : IDisposable
 
     public string CreateBackupDirectory()
     {
-        var dir = Path.Combine(BaseDirectory, "backup", DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+        var dir = Path.Combine(BaseDirectory, "backup", DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
         try { Directory.CreateDirectory(dir); }
-        catch { dir = Path.Combine(Path.GetTempPath(), "WebView2Repair", "backup", DateTime.Now.ToString("yyyyMMdd-HHmmss")); try { Directory.CreateDirectory(dir); } catch { } }
+        catch { dir = Path.Combine(Path.GetTempPath(), "WebView2Repair", "backup", DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")); try { Directory.CreateDirectory(dir); } catch { } }
         return dir;
     }
 
