@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text;
 using WebView2Repair.Core;
 
 namespace WebView2Repair.UI;
@@ -65,6 +64,17 @@ internal sealed class MainWindow : IDisposable
     private const uint ColorDotHealthy = 0xFF22C55E;
     private const uint ColorDotWarning = 0xFFF59E0B;
     private const uint ColorDotNeutral = 0xFF9CA3AF;
+    private const uint ColorSuccess = 0xFF16A34A;
+    private const uint ColorSuccessHover = 0xFF15803D;
+    private const uint ColorSuccessPress = 0xFF166534;
+    private const uint ColorSuccessBg = 0xFFF0FDF4;
+    private const uint ColorSuccessBorder = 0xFF86EFAC;
+    private const uint ColorSuccessText = 0xFF166534;
+    private const uint ColorSuccessFocus = 0xFFBBF7D0;
+    private const uint ColorFailureAccent = 0xFFEF4444;
+    private const uint ColorFailureBg = 0xFFFEF2F2;
+    private const uint ColorFailureBorder = 0xFFFCA5A5;
+    private const uint ColorFailureText = 0xFFB91C1C;
 
     private readonly bool _autoRepair;
     private readonly WndProcDelegate _wndProc;
@@ -74,6 +84,7 @@ internal sealed class MainWindow : IDisposable
     private IntPtr _fontSubtitle;
     private IntPtr _fontLabel;
     private IntPtr _fontStatus;
+    private IntPtr _fontResult;
     private IntPtr _fontDetail;
     private IntPtr _fontInfo;
     private IntPtr _fontButton;
@@ -324,7 +335,7 @@ internal sealed class MainWindow : IDisposable
                     if (hit)
                     {
                         NativeMethods.SetFocus(hWnd);
-                        OnRepairClicked();
+                        OnPrimaryClicked();
                     }
                 }
                 return IntPtr.Zero;
@@ -348,7 +359,7 @@ internal sealed class MainWindow : IDisposable
             case WM_KEYDOWN:
                 if (!_repairing && (wParam.ToInt64() == 0x0D /* VK_RETURN */ || wParam.ToInt64() == 0x20 /* VK_SPACE */))
                 {
-                    OnRepairClicked();
+                    OnPrimaryClicked();
                     return IntPtr.Zero;
                 }
                 break;
@@ -457,8 +468,28 @@ internal sealed class MainWindow : IDisposable
             // 忽略刷新失败
         }
         if (_hwnd != IntPtr.Zero)
-            NativeMethods.SetWindowTextW(_hwnd, Loc.T("app_title"));
+            NativeMethods.SetWindowTextW(_hwnd, CurrentWindowTitle());
         Gfx.InvalidateRect(_hwnd, IntPtr.Zero, false);
+    }
+
+    private bool ResultShown => !_repairing && _result is not null;
+    private bool SuccessShown => ResultShown && _result!.Success;
+    private bool FailureShown => ResultShown && !_result!.Success;
+
+    private string CurrentWindowTitle()
+    {
+        return SuccessShown
+            ? Loc.T("result_repair_success_title") + " - " + Loc.T("app_title")
+            : Loc.T("app_title");
+    }
+
+    private static string FirstLine(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return "";
+        var trimmed = text.Trim();
+        var index = trimmed.IndexOfAny(new[] { '\r', '\n' });
+        return index >= 0 ? trimmed[..index].TrimEnd() : trimmed;
     }
 
     private uint StatusDotColor()
@@ -486,29 +517,62 @@ internal sealed class MainWindow : IDisposable
     private void PaintContent(IntPtr hdc, int clientWidth, int clientHeight)
     {
         var g = Gfx.BeginGraphics(hdc);
+        var resultShown = ResultShown;
+        var successShown = SuccessShown;
+        var failureShown = FailureShown;
 
         // 背景与卡片
         Gfx.FillRect(g, 0, 0, clientWidth, clientHeight, ColorBackground);
         int cardX = S(32), cardY = S(92), cardW = S(456), cardH = S(94);
-        Gfx.FillRound(g, cardX, cardY, cardW, cardH, S(12f), ColorCard);
-        Gfx.DrawRound(g, cardX, cardY, cardW, cardH, S(12f), ColorCardBorder, Math.Max(1f, S(1f)));
+        uint cardFill = successShown ? ColorSuccessBg : failureShown ? ColorFailureBg : ColorCard;
+        uint cardBorder = successShown ? ColorSuccessBorder : failureShown ? ColorFailureBorder : ColorCardBorder;
+        Gfx.FillRound(g, cardX, cardY, cardW, cardH, S(12f), cardFill);
+        Gfx.DrawRound(g, cardX, cardY, cardW, cardH, S(12f), cardBorder, Math.Max(1f, S(1f)));
 
-        // 状态圆点
-        int dotSize = S(10);
-        Gfx.FillCircle(g, S(48f), cardY + S(37f), dotSize, StatusDotColor());
+        // 状态 / 结果图标
+        if (successShown)
+        {
+            float iconSize = S(18f);
+            float iconX = S(44f), iconY = cardY + S(33f);
+            Gfx.FillCircle(g, iconX, iconY, iconSize, ColorSuccess);
+            float stroke = Math.Max(1.8f, S(2.2f));
+            Gfx.DrawLine(g, iconX + iconSize * 0.25f, iconY + iconSize * 0.52f,
+                iconX + iconSize * 0.43f, iconY + iconSize * 0.70f, 0xFFFFFFFF, stroke);
+            Gfx.DrawLine(g, iconX + iconSize * 0.43f, iconY + iconSize * 0.70f,
+                iconX + iconSize * 0.77f, iconY + iconSize * 0.31f, 0xFFFFFFFF, stroke);
+        }
+        else if (failureShown)
+        {
+            float iconSize = S(18f);
+            float iconX = S(44f), iconY = cardY + S(33f);
+            Gfx.FillCircle(g, iconX, iconY, iconSize, ColorFailureAccent);
+            float stroke = Math.Max(1.8f, S(2.2f));
+            Gfx.DrawLine(g, iconX + iconSize / 2f, iconY + iconSize * 0.23f,
+                iconX + iconSize / 2f, iconY + iconSize * 0.58f, 0xFFFFFFFF, stroke);
+            Gfx.FillCircle(g, iconX + iconSize / 2f - S(1.2f), iconY + iconSize * 0.67f, S(2.4f), 0xFFFFFFFF);
+        }
+        else
+        {
+            int dotSize = S(10);
+            Gfx.FillCircle(g, S(48f), cardY + S(37f), dotSize, StatusDotColor());
+        }
 
         // 按钮
         int bx = S(ButtonX), by = S(ButtonY), bw = S(ButtonW), bh = S(ButtonH);
         if (!_repairing && _focused)
-            Gfx.DrawRound(g, bx - S(3f), by - S(3f), bw + S(6f), bh + S(6f), S(13f), ColorFocusRing, S(1.5f));
+            Gfx.DrawRound(g, bx - S(3f), by - S(3f), bw + S(6f), bh + S(6f), S(13f),
+                successShown ? ColorSuccessFocus : ColorFocusRing, S(1.5f));
 
+        uint buttonBase = successShown ? ColorSuccess : ColorAccent;
+        uint buttonHover = successShown ? ColorSuccessHover : ColorAccentHover;
+        uint buttonPress = successShown ? ColorSuccessPress : ColorAccentPress;
         uint buttonFill = _repairing
             ? ColorAccentDisabled
             : _pressed
-                ? ColorAccentPress
+                ? buttonPress
                 : _hover
-                    ? ColorAccentHover
-                    : ColorAccent;
+                    ? buttonHover
+                    : buttonBase;
         Gfx.FillRound(g, bx, by, bw, bh, S(10f), buttonFill);
 
         // 语言切换
@@ -557,16 +621,43 @@ internal sealed class MainWindow : IDisposable
             midX, ly, lx + lw - midX, lh, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
         // 卡片文字
-        DrawTextBlock(hdc, _fontLabel, Loc.T("status_label"), ColorLabel,
+        DrawTextBlock(hdc, _fontLabel, resultShown ? Loc.T("result_label") : Loc.T("status_label"), ColorLabel,
             S(48), cardY + S(11), S(300), S(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        var statusTitle = _detection?.StatusTitle ?? Loc.T("status_detecting");
-        var statusDetail = _detection?.StatusDetail ?? "";
-        DrawTextBlock(hdc, _fontStatus, statusTitle, ColorTitle,
-            S(68), cardY + S(29), S(400), S(28), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+
+        string statusTitle;
+        string statusDetail;
+        uint titleColor;
+        IntPtr titleFont;
+        if (successShown)
+        {
+            statusTitle = Loc.T("result_repair_success_title");
+            var version = _detection?.InstalledVersion ?? _result?.InstalledVersion ?? "";
+            statusDetail = string.IsNullOrWhiteSpace(version)
+                ? Loc.T("result_success_detail_no_version")
+                : Loc.F("result_success_detail", version);
+            titleColor = ColorSuccessText;
+            titleFont = _fontResult;
+        }
+        else if (failureShown)
+        {
+            statusTitle = Loc.T("result_repair_failed_title");
+            statusDetail = FirstLine(_result?.Message);
+            titleColor = ColorFailureText;
+            titleFont = _fontResult;
+        }
+        else
+        {
+            statusTitle = _detection?.StatusTitle ?? Loc.T("status_detecting");
+            statusDetail = _detection?.StatusDetail ?? "";
+            titleColor = ColorTitle;
+            titleFont = _fontStatus;
+        }
+        DrawTextBlock(hdc, titleFont, statusTitle, titleColor,
+            S(68), cardY + S(28), S(400), S(30), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         DrawTextBlock(hdc, _fontDetail, statusDetail, ColorDetail,
             S(68), cardY + S(57), S(400), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 
-        // 进度说明 / 空闲提示
+        // 进度说明 / 修复说明 / 结果信息
         if (_repairing)
         {
             var msg = string.IsNullOrEmpty(_progressText) ? Loc.T("repair_preparing") : _progressText;
@@ -575,14 +666,36 @@ internal sealed class MainWindow : IDisposable
             DrawTextBlock(hdc, _fontInfo, percent + "%", ColorAccent,
                 S(420), S(202), S(68), S(20), DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
+        else if (resultShown)
+        {
+            var logText = string.IsNullOrWhiteSpace(_result?.LogPath)
+                ? ""
+                : Loc.T("result_log_label") + _result!.LogPath;
+            var backupText = string.IsNullOrWhiteSpace(_result?.BackupDirectory)
+                ? ""
+                : Loc.T("result_backup_label") + _result!.BackupDirectory;
+            DrawTextBlock(hdc, _fontSmall, logText, ColorDetail,
+                S(32), S(194), S(456), S(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            DrawTextBlock(hdc, _fontSmall, backupText, ColorHint,
+                S(32), S(216), S(456), S(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
         else
         {
-            DrawTextBlock(hdc, _fontInfo, Loc.T("idle_hint"), ColorInfo,
-                S(32), S(205), S(456), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            DrawTextBlock(hdc, _fontInfo, Loc.T("repair_info_line1"), ColorProgressText,
+                S(32), S(194), S(456), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            DrawTextBlock(hdc, _fontSmall, Loc.T("repair_info_line2"), ColorHint,
+                S(32), S(218), S(456), S(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
 
         // 按钮文字
-        DrawTextBlock(hdc, _fontButton, _repairing ? Loc.T("btn_repairing") : Loc.T("btn_repair"), 0xFFFFFFFF,
+        var buttonText = _repairing
+            ? Loc.T("btn_repairing")
+            : successShown
+                ? Loc.T("btn_done")
+                : failureShown
+                    ? Loc.T("btn_retry")
+                    : Loc.T("btn_repair");
+        DrawTextBlock(hdc, _fontButton, buttonText, 0xFFFFFFFF,
             bx, by, bw, bh, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
         // 底部提示
@@ -609,6 +722,7 @@ internal sealed class MainWindow : IDisposable
         _fontSubtitle = CreateUiFont(9.5f, NativeMethods.FW_NORMAL);
         _fontLabel = CreateUiFont(9f, NativeMethods.FW_NORMAL);
         _fontStatus = CreateUiFont(12.5f, NativeMethods.FW_SEMIBOLD);
+        _fontResult = CreateUiFont(14.5f, NativeMethods.FW_SEMIBOLD);
         _fontDetail = CreateUiFont(9f, NativeMethods.FW_NORMAL);
         _fontInfo = CreateUiFont(9.5f, NativeMethods.FW_NORMAL);
         _fontButton = CreateUiFont(12f, NativeMethods.FW_SEMIBOLD);
@@ -629,17 +743,28 @@ internal sealed class MainWindow : IDisposable
             0, 0, 0, 1 /* DEFAULT_CHARSET */, 0, 0, 5 /* CLEARTYPE_QUALITY */, 0, "Microsoft YaHei UI");
     }
 
-    private void OnRepairClicked()
+    private void OnPrimaryClicked()
     {
         if (_repairing)
             return;
 
-        var summary = _detection?.Summary ?? Loc.T("status_unknown");
-        var confirm = Loc.F("confirm_body", summary);
+        if (_result is not null)
+        {
+            if (_result.Success)
+            {
+                NativeMethods.DestroyWindow(_hwnd);
+                return;
+            }
+            _result = null;
+            Gfx.InvalidateRect(_hwnd, IntPtr.Zero, false);
+        }
 
-        var ret = NativeMethods.MessageBoxW(_hwnd, confirm, Loc.T("confirm_title"),
-            (uint)(NativeMethods.MB_YESNO | NativeMethods.MB_ICONWARNING | NativeMethods.MB_DEFBUTTON2));
-        if (ret != NativeMethods.IDYES)
+        OnRepairClicked();
+    }
+
+    private void OnRepairClicked()
+    {
+        if (_repairing)
             return;
 
         if (Elevation.IsElevated())
@@ -680,6 +805,8 @@ internal sealed class MainWindow : IDisposable
         _progressText = Loc.T("repair_preparing");
         _progressShown = 0f;
         _progressTarget = 0f;
+        if (_hwnd != IntPtr.Zero)
+            NativeMethods.SetWindowTextW(_hwnd, Loc.T("app_title"));
         Gfx.SetTimer(_hwnd, (IntPtr)1, 16, IntPtr.Zero);
         Gfx.InvalidateRect(_hwnd, IntPtr.Zero, false);
 
@@ -736,31 +863,10 @@ internal sealed class MainWindow : IDisposable
             // 忽略刷新失败
         }
 
+        if (_hwnd != IntPtr.Zero)
+            NativeMethods.SetWindowTextW(_hwnd, CurrentWindowTitle());
         Gfx.InvalidateRect(_hwnd, IntPtr.Zero, false);
         NativeMethods.UpdateWindow(_hwnd);
-
-        var result = _result;
-        if (result is null)
-            return;
-
-        var detail = new StringBuilder();
-        if (result.Success)
-        {
-            detail.AppendLine(result.Message);
-        }
-        else
-        {
-            detail.AppendLine(Loc.T("result_repair_incomplete"));
-            detail.AppendLine(result.Message);
-        }
-        if (!string.IsNullOrWhiteSpace(result.LogPath))
-            detail.AppendLine(Loc.T("result_log_label") + result.LogPath);
-        if (!string.IsNullOrWhiteSpace(result.BackupDirectory))
-            detail.AppendLine(Loc.T("result_backup_label") + result.BackupDirectory);
-
-        NativeMethods.MessageBoxW(_hwnd, detail.ToString().TrimEnd(),
-            Loc.T(result.Success ? "result_repair_success_title" : "result_repair_failed_title"),
-            (uint)(NativeMethods.MB_OK | (result.Success ? NativeMethods.MB_ICONINFORMATION : NativeMethods.MB_ICONERROR)));
     }
 
     public void Dispose()
@@ -774,6 +880,7 @@ internal sealed class MainWindow : IDisposable
         DeleteFont(ref _fontSubtitle);
         DeleteFont(ref _fontLabel);
         DeleteFont(ref _fontStatus);
+        DeleteFont(ref _fontResult);
         DeleteFont(ref _fontDetail);
         DeleteFont(ref _fontInfo);
         DeleteFont(ref _fontButton);

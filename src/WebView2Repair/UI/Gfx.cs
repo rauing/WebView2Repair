@@ -73,6 +73,9 @@ internal static class Gfx
     private static extern int GdipDrawPath(IntPtr graphics, IntPtr pen, IntPtr path);
 
     [DllImport(GdiPlus)]
+    private static extern int GdipDrawLine(IntPtr graphics, IntPtr pen, float x1, float y1, float x2, float y2);
+
+    [DllImport(GdiPlus)]
     private static extern int GdipDeletePen(IntPtr pen);
 
     [DllImport(GdiPlus)]
@@ -201,6 +204,17 @@ internal static class Gfx
         {
             GdipFillEllipse(g, brush, x, y, size, size);
             GdipDeleteBrush(brush);
+        }
+    }
+
+    public static void DrawLine(IntPtr g, float x1, float y1, float x2, float y2, uint argb, float strokeWidth)
+    {
+        if (g == IntPtr.Zero)
+            return;
+        if (GdipCreatePen1(argb, strokeWidth, 0 /* UnitWorld */, out var pen) == 0)
+        {
+            GdipDrawLine(g, pen, x1, y1, x2, y2);
+            GdipDeletePen(pen);
         }
     }
 

@@ -23,14 +23,14 @@ Microsoft Edge WebView2 运行时一键修复工具。面向普通用户：当 W
    - 文件版本信息中的公司/产品名匹配。
 7. 静默执行安装器（`/silent /install`），等待并复检安装结果。
 
-全过程日志写入 `%ProgramData%\WebView2Repair\logs\repair-<时间戳>.log`，修复结果弹窗中会显示日志与备份路径。
+全过程日志写入 `%ProgramData%\WebView2Repair\logs\repair-<时间戳>.log`，修复结果会直接显示在主界面中，并附带日志与备份路径。
 
 ## 使用
 
-1. 双击 `WebView2Repair.exe`，界面会显示当前 WebView2 状态；右上角可切换中文 / English。
-2. 点击“一键修复”（英文界面为 “Repair Now”），阅读确认提示后继续。
+1. 双击 `WebView2Repair.exe`，界面会显示当前 WebView2 状态与修复说明；右上角可切换中文 / English。
+2. 点击“一键修复”（英文界面为 “Repair Now”）后直接开始，无需二次确认。
 3. 在 UAC 提权窗口中允许管理员权限（修复需要写注册表与 Program Files）。
-4. 等待下载与安装完成，按提示查看结果。
+4. 等待下载与安装完成，主界面会以醒目的成功卡片显示修复结果，点击“完成”关闭窗口；失败时可直接点击“重试修复”。
 
 ### 命令行
 
@@ -116,14 +116,14 @@ One-click repair tool for Microsoft Edge WebView2 Runtime. Designed for end user
    - Company/product names in file version info match.
 7. Run the installer silently (`/silent /install`), wait for completion, and re-check the installation.
 
-The full log is written to `%ProgramData%\WebView2Repair\logs\repair-<timestamp>.log`. The result dialog shows the log and backup paths.
+The full log is written to `%ProgramData%\WebView2Repair\logs\repair-<timestamp>.log`. The repair result is shown directly in the main window, together with the log and backup paths.
 
 ## Usage
 
-1. Double-click `WebView2Repair.exe`; the UI shows the current WebView2 status. Use the top-right control to switch between 中文 / English.
-2. Click "Repair Now" (or "一键修复" in Chinese), read the confirmation, and continue.
+1. Double-click `WebView2Repair.exe`; the UI shows the current WebView2 status and a short explanation of what repair does. Use the top-right control to switch between 中文 / English.
+2. Click "Repair Now" (or "一键修复" in Chinese) to start immediately; no second confirmation dialog.
 3. Approve the UAC elevation prompt (repair needs access to the registry and Program Files).
-4. Wait for download and installation to finish, then review the result dialog.
+4. Wait for download and installation to finish. A prominent success card appears in the main window; click "Done" to close it, or "Try Again" if repair failed.
 
 ### Command Line
 
