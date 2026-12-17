@@ -8,41 +8,87 @@ internal sealed class MainWindow : IDisposable
 {
     private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
-    private const int IdcTitle = 1000;
-    private const int IdcButtonRepair = 1001;
-    private const int IdcStatus = 1002;
-    private const int IdcHint = 1003;
-
     private const uint WmAppProgress = NativeMethods.WM_APP + 1;
     private const uint WmAppDone = NativeMethods.WM_APP + 2;
     private const uint WmAppAutoStart = NativeMethods.WM_APP + 3;
 
-    private const int PbmSetPos = 0x0402;
-    private const int PbmSetRange32 = 0x0406;
+    private const uint WM_SETFOCUS = 0x0007;
+    private const uint WM_KILLFOCUS = 0x0008;
+    private const uint WM_PAINT = 0x000F;
+    private const uint WM_ERASEBKGND = 0x0014;
+    private const uint WM_SETCURSOR = 0x0020;
+    private const uint WM_KEYDOWN = 0x0100;
+    private const uint WM_TIMER = 0x0113;
+    private const uint WM_MOUSEMOVE = 0x0200;
+    private const uint WM_LBUTTONDOWN = 0x0201;
+    private const uint WM_LBUTTONUP = 0x0202;
+    private const uint WM_CAPTURECHANGED = 0x0215;
+
+    // 逻辑坐标（96 DPI）
+    private const int WindowWidth = 600;
+    private const int WindowHeight = 360;
+    private const int ButtonX = 32;
+    private const int ButtonY = 250;
+    private const int ButtonW = 536;
+    private const int ButtonH = 46;
+
+    private const uint DT_LEFT = 0x0000;
+    private const uint DT_CENTER = 0x0001;
+    private const uint DT_RIGHT = 0x0002;
+    private const uint DT_VCENTER = 0x0004;
+    private const uint DT_SINGLELINE = 0x0020;
+    private const uint DT_NOPREFIX = 0x0800;
+    private const uint DT_END_ELLIPSIS = 0x8000;
+
+    private const uint ColorBackground = 0xFFF5F6F8;
+    private const uint ColorCard = 0xFFFFFFFF;
+    private const uint ColorCardBorder = 0xFFE3E7ED;
+    private const uint ColorTitle = 0xFF171A1F;
+    private const uint ColorSubtitle = 0xFF6B7280;
+    private const uint ColorLabel = 0xFF8A93A3;
+    private const uint ColorDetail = 0xFF6B7280;
+    private const uint ColorHint = 0xFF8B93A1;
+    private const uint ColorInfo = 0xFF7A8393;
+    private const uint ColorProgressText = 0xFF374151;
+    private const uint ColorTrack = 0xFFE4E8EF;
+    private const uint ColorAccent = 0xFF2563EB;
+    private const uint ColorAccentHover = 0xFF1D4ED8;
+    private const uint ColorAccentPress = 0xFF1B44B0;
+    private const uint ColorAccentDisabled = 0xFFB9CCF5;
+    private const uint ColorFocusRing = 0xFFBFDBFE;
+    private const uint ColorDotHealthy = 0xFF22C55E;
+    private const uint ColorDotWarning = 0xFFF59E0B;
+    private const uint ColorDotNeutral = 0xFF9CA3AF;
 
     private readonly bool _autoRepair;
     private readonly WndProcDelegate _wndProc;
 
     private IntPtr _hwnd;
-    private IntPtr _hTitle;
-    private IntPtr _hStatus;
-    private IntPtr _hProgress;
-    private IntPtr _hButton;
-    private IntPtr _hHint;
-    private IntPtr _hWhiteBrush;
     private IntPtr _fontTitle;
-    private IntPtr _fontBody;
+    private IntPtr _fontSubtitle;
+    private IntPtr _fontLabel;
+    private IntPtr _fontStatus;
+    private IntPtr _fontDetail;
+    private IntPtr _fontInfo;
     private IntPtr _fontButton;
     private IntPtr _fontSmall;
 
     private float _scale = 1f;
     private uint _dpi = 96;
+
     private bool _repairing;
+    private bool _hover;
+    private bool _pressed;
+    private bool _focused;
+    private bool _trackingLeave;
+
     private DetectionResult? _detection;
     private volatile string _progressText = "";
     private volatile int _progressStep;
     private volatile int _progressTotal = RepairEngine.TotalSteps;
     private volatile RepairResult? _result;
+    private float _progressTarget;
+    private float _progressShown;
 
     public MainWindow(bool autoRepair)
     {
@@ -52,6 +98,8 @@ internal sealed class MainWindow : IDisposable
 
     public int Run()
     {
+        Gfx.Startup();
+
         var hInstance = NativeMethods.GetModuleHandleW(null);
         const string className = "WebView2RepairMainWindow";
         var wc = new NativeMethods.WNDCLASSEXW
@@ -64,7 +112,7 @@ internal sealed class MainWindow : IDisposable
             hInstance = hInstance,
             hIcon = LoadAppIcon(),
             hCursor = NativeMethods.LoadCursorW(IntPtr.Zero, (IntPtr)32512),
-            hbrBackground = NativeMethods.GetStockObject(NativeMethods.WHITE_BRUSH),
+            hbrBackground = IntPtr.Zero,
             lpszMenuName = null,
             lpszClassName = className,
             hIconSm = LoadAppIcon()
@@ -87,37 +135,45 @@ internal sealed class MainWindow : IDisposable
         }
         if (_dpi < 72 || _dpi > 480) _dpi = 96;
         _scale = _dpi / 96f;
+        CreateFonts();
 
         const uint style = NativeMethods.WS_OVERLAPPED | NativeMethods.WS_CAPTION | NativeMethods.WS_SYSMENU | NativeMethods.WS_MINIMIZEBOX;
-        var rect = new NativeMethods.RECT { Left = 0, Top = 0, Right = S(560), Bottom = S(326) };
+        var rect = new NativeMethods.RECT { Left = 0, Top = 0, Right = S(WindowWidth), Bottom = S(WindowHeight) };
         NativeMethods.AdjustWindowRectEx(ref rect, style, false, 0);
         var width = rect.Right - rect.Left;
         var height = rect.Bottom - rect.Top;
         var x = Math.Max(0, (NativeMethods.GetSystemMetrics(NativeMethods.SM_CXSCREEN) - width) / 2);
         var y = Math.Max(0, (NativeMethods.GetSystemMetrics(NativeMethods.SM_CYSCREEN) - height) / 2);
 
-        _hwnd = NativeMethods.CreateWindowExW(0, className, "WebView2 运行时修复工具", style,
-            x, y, width, height, IntPtr.Zero, IntPtr.Zero, hInstance, IntPtr.Zero);
-        if (_hwnd == IntPtr.Zero)
+        try
         {
-            NativeMethods.MessageBoxW(IntPtr.Zero, "主窗口创建失败，程序无法启动。", "WebView2 运行时修复工具",
-                (uint)(NativeMethods.MB_OK | NativeMethods.MB_ICONERROR));
-            return 1;
+            _hwnd = NativeMethods.CreateWindowExW(0, className, "WebView2 运行时修复工具", style,
+                x, y, width, height, IntPtr.Zero, IntPtr.Zero, hInstance, IntPtr.Zero);
+            if (_hwnd == IntPtr.Zero)
+            {
+                NativeMethods.MessageBoxW(IntPtr.Zero, "主窗口创建失败，程序无法启动。", "WebView2 运行时修复工具",
+                    (uint)(NativeMethods.MB_OK | NativeMethods.MB_ICONERROR));
+                return 1;
+            }
+
+            NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOW);
+            NativeMethods.UpdateWindow(_hwnd);
+            NativeMethods.SetFocus(_hwnd);
+
+            while (true)
+            {
+                var ret = NativeMethods.GetMessageW(out var msg, IntPtr.Zero, 0, 0);
+                if (ret <= 0)
+                    break;
+                NativeMethods.TranslateMessage(ref msg);
+                NativeMethods.DispatchMessageW(ref msg);
+            }
+            return 0;
         }
-
-        NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_SHOW);
-        NativeMethods.UpdateWindow(_hwnd);
-        NativeMethods.SetFocus(_hButton);
-
-        while (true)
+        finally
         {
-            var ret = NativeMethods.GetMessageW(out var msg, IntPtr.Zero, 0, 0);
-            if (ret <= 0)
-                break;
-            NativeMethods.TranslateMessage(ref msg);
-            NativeMethods.DispatchMessageW(ref msg);
+            Dispose();
         }
-        return 0;
     }
 
     private static IntPtr LoadAppIcon()
@@ -140,6 +196,7 @@ internal sealed class MainWindow : IDisposable
     }
 
     private int S(int value) => (int)Math.Round(value * _scale);
+    private float S(float value) => value * _scale;
 
     private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
@@ -147,40 +204,152 @@ internal sealed class MainWindow : IDisposable
         {
             case NativeMethods.WM_CREATE:
                 _hwnd = hWnd;
-                CreateControls(hWnd);
+                try
+                {
+                    _detection = WebView2Detector.Detect();
+                }
+                catch
+                {
+                    _detection = null;
+                }
                 if (_autoRepair)
                     NativeMethods.PostMessageW(hWnd, WmAppAutoStart, IntPtr.Zero, IntPtr.Zero);
                 return IntPtr.Zero;
 
-            case NativeMethods.WM_COMMAND:
-                if ((int)(wParam.ToInt64() & 0xFFFF) == IdcButtonRepair)
+            case WM_ERASEBKGND:
+                return (IntPtr)1;
+
+            case WM_PAINT:
+                Paint(hWnd);
+                return IntPtr.Zero;
+
+            case WM_SETFOCUS:
+                _focused = true;
+                Gfx.InvalidateRect(hWnd, IntPtr.Zero, false);
+                return IntPtr.Zero;
+
+            case WM_KILLFOCUS:
+                _focused = false;
+                Gfx.InvalidateRect(hWnd, IntPtr.Zero, false);
+                return IntPtr.Zero;
+
+            case WM_MOUSEMOVE:
+            {
+                if (!_trackingLeave)
+                {
+                    var tme = new Gfx.TRACKMOUSEEVENT
+                    {
+                        cbSize = Marshal.SizeOf<Gfx.TRACKMOUSEEVENT>(),
+                        dwFlags = 0x00000002, // TME_LEAVE
+                        hwndTrack = hWnd,
+                        dwHoverTime = 0
+                    };
+                    Gfx.TrackMouseEvent(ref tme);
+                    _trackingLeave = true;
+                }
+                var hit = IsButtonHit(lParam);
+                if (hit != _hover)
+                {
+                    _hover = hit;
+                    Gfx.InvalidateRect(hWnd, IntPtr.Zero, false);
+                }
+                return IntPtr.Zero;
+            }
+
+            case 0x02A3: // WM_MOUSELEAVE
+                _trackingLeave = false;
+                if (_hover)
+                {
+                    _hover = false;
+                    Gfx.InvalidateRect(hWnd, IntPtr.Zero, false);
+                }
+                return IntPtr.Zero;
+
+            case WM_LBUTTONDOWN:
+                if (IsButtonHit(lParam))
+                {
+                    _pressed = true;
+                    Gfx.SetCapture(hWnd);
+                    Gfx.InvalidateRect(hWnd, IntPtr.Zero, false);
+                }
+                return IntPtr.Zero;
+
+            case WM_LBUTTONUP:
+                if (_pressed)
+                {
+                    _pressed = false;
+                    Gfx.ReleaseCapture();
+                    var hit = IsButtonHit(lParam);
+                    Gfx.InvalidateRect(hWnd, IntPtr.Zero, false);
+                    if (hit)
+                    {
+                        NativeMethods.SetFocus(hWnd);
+                        OnRepairClicked();
+                    }
+                }
+                return IntPtr.Zero;
+
+            case WM_CAPTURECHANGED:
+                if (_pressed)
+                {
+                    _pressed = false;
+                    Gfx.InvalidateRect(hWnd, IntPtr.Zero, false);
+                }
+                return IntPtr.Zero;
+
+            case WM_SETCURSOR:
+                if (((lParam.ToInt64() & 0xFFFF) == 1 /* HTCLIENT */) && _hover && !_repairing)
+                {
+                    NativeMethods.SetCursor(NativeMethods.LoadCursorW(IntPtr.Zero, (IntPtr)32649 /* IDC_HAND */));
+                    return (IntPtr)1;
+                }
+                break;
+
+            case WM_KEYDOWN:
+                if (!_repairing && (wParam.ToInt64() == 0x0D /* VK_RETURN */ || wParam.ToInt64() == 0x20 /* VK_SPACE */))
                 {
                     OnRepairClicked();
                     return IntPtr.Zero;
                 }
                 break;
 
-            case NativeMethods.WM_CTLCOLORSTATIC:
+            case WM_TIMER:
+                if (wParam.ToInt64() == 1)
+                {
+                    var diff = _progressTarget - _progressShown;
+                    if (Math.Abs(diff) < 0.15f)
+                    {
+                        _progressShown = _progressTarget;
+                        Gfx.KillTimer(hWnd, (IntPtr)1);
+                    }
+                    else
+                    {
+                        _progressShown += diff * 0.22f;
+                    }
+                    Gfx.InvalidateRect(hWnd, IntPtr.Zero, false);
+                    return IntPtr.Zero;
+                }
+                break;
+
+            case WmAppProgress:
             {
-                var hdc = wParam;
-                NativeMethods.SetBkMode(hdc, 1 /* TRANSPARENT */);
-                NativeMethods.SetBkColor(hdc, 0x00FFFFFF);
-                var id = (int)(lParam.ToInt64() & 0xFFFF);
-                uint color = id == IdcTitle ? 0x001A1A1Au : id == IdcHint ? 0x00666666u : 0x00262626u;
-                NativeMethods.SetTextColor(hdc, color);
-                return _hWhiteBrush;
+                var total = _progressTotal <= 0 ? RepairEngine.TotalSteps : _progressTotal;
+                var target = Math.Clamp(_progressStep * 100f / total, 0f, 100f);
+                if (target > 0f && target < 3f) target = 3f;
+                _progressTarget = target;
+                Gfx.SetTimer(hWnd, (IntPtr)1, 16, IntPtr.Zero);
+                return IntPtr.Zero;
             }
 
             case WmAppAutoStart:
                 StartRepairInProcess();
                 return IntPtr.Zero;
 
-            case WmAppProgress:
-                UpdateProgressUi();
-                return IntPtr.Zero;
-
             case WmAppDone:
                 OnRepairFinished();
+                return IntPtr.Zero;
+
+            case NativeMethods.WM_COMMAND:
                 return IntPtr.Zero;
 
             case NativeMethods.WM_CLOSE:
@@ -194,6 +363,7 @@ internal sealed class MainWindow : IDisposable
                 return IntPtr.Zero;
 
             case NativeMethods.WM_DESTROY:
+                Gfx.KillTimer(hWnd, (IntPtr)1);
                 NativeMethods.PostQuitMessage(0);
                 return IntPtr.Zero;
         }
@@ -201,62 +371,151 @@ internal sealed class MainWindow : IDisposable
         return NativeMethods.DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
-    private void CreateControls(IntPtr hWnd)
+    private bool IsButtonHit(IntPtr lParam)
     {
-        var hInstance = NativeMethods.GetModuleHandleW(null);
-        var icc = new NativeMethods.INITCOMMONCONTROLSEX
-        {
-            dwSize = (uint)Marshal.SizeOf<NativeMethods.INITCOMMONCONTROLSEX>(),
-            dwICC = NativeMethods.ICC_PROGRESS_CLASS
-        };
-        NativeMethods.InitCommonControlsEx(ref icc);
-
-        _hWhiteBrush = NativeMethods.GetStockObject(NativeMethods.WHITE_BRUSH);
-        _fontTitle = CreateUiFont(20f, NativeMethods.FW_SEMIBOLD);
-        _fontBody = CreateUiFont(10.5f, NativeMethods.FW_NORMAL);
-        _fontButton = CreateUiFont(12f, NativeMethods.FW_SEMIBOLD);
-        _fontSmall = CreateUiFont(9f, NativeMethods.FW_NORMAL);
-
-        const uint staticStyle = NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.SS_LEFT | NativeMethods.SS_NOPREFIX;
-
-        _hTitle = CreateControl(hWnd, "STATIC", "WebView2 运行时修复工具", staticStyle,
-            28, 20, 504, 40, _fontTitle, IdcTitle);
-
-        _hStatus = CreateControl(hWnd, "STATIC", "正在检测 WebView2 状态…", staticStyle,
-            28, 72, 504, 120, _fontBody, IdcStatus);
-
-        _hProgress = NativeMethods.CreateWindowExW(0, "msctls_progress32", "", NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE,
-            S(28), S(202), S(504), S(12), hWnd, (IntPtr)1004, hInstance, IntPtr.Zero);
-        NativeMethods.SendMessageW(_hProgress, PbmSetRange32, IntPtr.Zero, (IntPtr)100);
-        NativeMethods.SendMessageW(_hProgress, PbmSetPos, IntPtr.Zero, IntPtr.Zero);
-
-        _hButton = CreateControl(hWnd, "BUTTON", "一键修复",
-            NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_TABSTOP | NativeMethods.BS_DEFPUSHBUTTON,
-            28, 228, 504, 44, _fontButton, IdcButtonRepair);
-
-        _hHint = CreateControl(hWnd, "STATIC", "修复将关闭正在使用 WebView2 的程序，并清理损坏的运行时后从微软官方重新安装。", staticStyle,
-            28, 284, 504, 22, _fontSmall, IdcHint);
-
-        try
-        {
-            _detection = WebView2Detector.Detect();
-            SetWindowTextSafe(_hStatus, BuildIdleStatus(_detection));
-        }
-        catch (Exception ex)
-        {
-            SetWindowTextSafe(_hStatus, "检测 WebView2 状态时出错：" + ex.Message);
-        }
+        if (_repairing)
+            return false;
+        var packed = lParam.ToInt64();
+        var x = unchecked((short)(packed & 0xFFFF));
+        var y = unchecked((short)((packed >> 16) & 0xFFFF));
+        return x >= S(ButtonX) && x < S(ButtonX + ButtonW) && y >= S(ButtonY) && y < S(ButtonY + ButtonH);
     }
 
-    private IntPtr CreateControl(IntPtr parent, string className, string text, uint style,
-        int x, int y, int width, int height, IntPtr font, int id)
+    private uint StatusDotColor()
     {
-        var hInstance = NativeMethods.GetModuleHandleW(null);
-        var ctrl = NativeMethods.CreateWindowExW(0, className, text, style,
-            S(x), S(y), S(width), S(height), parent, (IntPtr)id, hInstance, IntPtr.Zero);
-        if (ctrl != IntPtr.Zero && font != IntPtr.Zero)
-            NativeMethods.SendMessageW(ctrl, NativeMethods.WM_SETFONT, font, (IntPtr)1);
-        return ctrl;
+        if (_detection is null)
+            return ColorDotNeutral;
+        return _detection.Status switch
+        {
+            RuntimeStatus.Healthy => ColorDotHealthy,
+            RuntimeStatus.Broken => ColorDotWarning,
+            RuntimeStatus.Residual => ColorDotWarning,
+            _ => ColorDotNeutral
+        };
+    }
+
+    private void Paint(IntPtr hWnd)
+    {
+        if (!Gfx.GetClientRect(hWnd, out var rc))
+            return;
+        var width = rc.Right - rc.Left;
+        var height = rc.Bottom - rc.Top;
+        Gfx.RenderDoubleBuffered(hWnd, width, height, (hdc, cw, ch) => PaintContent(hdc, cw, ch));
+    }
+
+    private void PaintContent(IntPtr hdc, int clientWidth, int clientHeight)
+    {
+        var g = Gfx.BeginGraphics(hdc);
+
+        // 背景与卡片
+        Gfx.FillRect(g, 0, 0, clientWidth, clientHeight, ColorBackground);
+        int cardX = S(32), cardY = S(92), cardW = S(536), cardH = S(94);
+        Gfx.FillRound(g, cardX, cardY, cardW, cardH, S(12f), ColorCard);
+        Gfx.DrawRound(g, cardX, cardY, cardW, cardH, S(12f), ColorCardBorder, Math.Max(1f, S(1f)));
+
+        // 状态圆点
+        int dotSize = S(10);
+        Gfx.FillCircle(g, S(48f), cardY + S(37f), dotSize, StatusDotColor());
+
+        // 按钮
+        int bx = S(ButtonX), by = S(ButtonY), bw = S(ButtonW), bh = S(ButtonH);
+        if (!_repairing && _focused)
+            Gfx.DrawRound(g, bx - S(3f), by - S(3f), bw + S(6f), bh + S(6f), S(13f), ColorFocusRing, S(1.5f));
+
+        uint buttonFill = _repairing
+            ? ColorAccentDisabled
+            : _pressed
+                ? ColorAccentPress
+                : _hover
+                    ? ColorAccentHover
+                    : ColorAccent;
+        Gfx.FillRound(g, bx, by, bw, bh, S(10f), buttonFill);
+
+        // 进度条
+        var percent = 0;
+        if (_repairing)
+        {
+            int trackX = S(32), trackY = S(230), trackW = S(536), trackH = S(8);
+            Gfx.FillRound(g, trackX, trackY, trackW, trackH, trackH / 2f, ColorTrack);
+            percent = (int)Math.Round(_progressShown);
+            if (percent > 0)
+            {
+                double ratio = Math.Clamp(_progressShown / 100f, 0.0, 1.0);
+                int fillW = (int)Math.Round(trackW * ratio);
+                if (fillW < trackH) fillW = trackH;
+                if (fillW > trackW) fillW = trackW;
+                Gfx.FillRound(g, trackX, trackY, fillW, trackH, trackH / 2f, ColorAccent);
+            }
+        }
+
+        Gfx.EndGraphics(g);
+
+        // 文字（GDI，ClearType）
+        NativeMethods.SetBkMode(hdc, 1 /* TRANSPARENT */);
+
+        DrawTextBlock(hdc, _fontTitle, "WebView2 运行时修复工具", ColorTitle,
+            S(32), S(21), S(536), S(36), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+        DrawTextBlock(hdc, _fontSubtitle, "修复损坏或无法卸载的 Microsoft Edge WebView2 运行时", ColorSubtitle,
+            S(32), S(58), S(536), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+
+        // 卡片文字
+        DrawTextBlock(hdc, _fontLabel, "当前状态", ColorLabel,
+            S(48), cardY + S(11), S(300), S(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        var statusTitle = _detection?.StatusTitle ?? "正在检测…";
+        var statusDetail = _detection?.StatusDetail ?? "";
+        DrawTextBlock(hdc, _fontStatus, statusTitle, ColorTitle,
+            S(68), cardY + S(29), S(488), S(28), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        DrawTextBlock(hdc, _fontDetail, statusDetail, ColorDetail,
+            S(68), cardY + S(57), S(488), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+
+        // 进度说明 / 空闲提示
+        if (_repairing)
+        {
+            var msg = string.IsNullOrEmpty(_progressText) ? "正在准备修复…" : _progressText;
+            DrawTextBlock(hdc, _fontInfo, msg, ColorProgressText,
+                S(32), S(202), S(462), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            DrawTextBlock(hdc, _fontInfo, percent + "%", ColorAccent,
+                S(500), S(202), S(68), S(20), DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
+        else
+        {
+            DrawTextBlock(hdc, _fontInfo, "点击“一键修复”，将自动清理并按需从微软官方重新安装。", ColorInfo,
+                S(32), S(205), S(536), S(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
+
+        // 按钮文字
+        DrawTextBlock(hdc, _fontButton, _repairing ? "正在修复…" : "一键修复", 0xFFFFFFFF,
+            bx, by, bw, bh, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+        // 底部提示
+        DrawTextBlock(hdc, _fontSmall, "需要管理员权限 · 修复前自动备份注册表 · 日志保存在 ProgramData\\WebView2Repair", ColorHint,
+            S(32), S(312), S(536), S(18), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    }
+
+    private static void DrawTextBlock(IntPtr hdc, IntPtr font, string text, uint argb,
+        int x, int y, int width, int height, uint format)
+    {
+        if (string.IsNullOrEmpty(text) || font == IntPtr.Zero)
+            return;
+        var rect = new NativeMethods.RECT { Left = x, Top = y, Right = x + width, Bottom = y + height };
+        var oldFont = Gfx.SelectObject(hdc, font);
+        NativeMethods.SetTextColor(hdc, Gfx.Rgb(argb));
+        Gfx.DrawTextW(hdc, text, text.Length, ref rect, format);
+        if (oldFont != IntPtr.Zero)
+            Gfx.SelectObject(hdc, oldFont);
+    }
+
+    private void CreateFonts()
+    {
+        _fontTitle = CreateUiFont(20f, NativeMethods.FW_SEMIBOLD);
+        _fontSubtitle = CreateUiFont(9.5f, NativeMethods.FW_NORMAL);
+        _fontLabel = CreateUiFont(9f, NativeMethods.FW_NORMAL);
+        _fontStatus = CreateUiFont(12.5f, NativeMethods.FW_SEMIBOLD);
+        _fontDetail = CreateUiFont(9f, NativeMethods.FW_NORMAL);
+        _fontInfo = CreateUiFont(9.5f, NativeMethods.FW_NORMAL);
+        _fontButton = CreateUiFont(12f, NativeMethods.FW_SEMIBOLD);
+        _fontSmall = CreateUiFont(8.5f, NativeMethods.FW_NORMAL);
     }
 
     private IntPtr CreateUiFont(float pointSize, int weight)
@@ -264,19 +523,6 @@ internal sealed class MainWindow : IDisposable
         var height = -(int)Math.Round(pointSize * _dpi / 72.0);
         return NativeMethods.CreateFontW(height, 0, 0, 0, weight,
             0, 0, 0, 1 /* DEFAULT_CHARSET */, 0, 0, 5 /* CLEARTYPE_QUALITY */, 0, "Microsoft YaHei UI");
-    }
-
-    private static string BuildIdleStatus(DetectionResult? d)
-    {
-        if (d is null)
-            return "当前状态\n未知";
-        return "当前状态\n" + d.Summary;
-    }
-
-    private static void SetWindowTextSafe(IntPtr hwnd, string text)
-    {
-        if (hwnd != IntPtr.Zero)
-            NativeMethods.SetWindowTextW(hwnd, text);
     }
 
     private void OnRepairClicked()
@@ -325,15 +571,16 @@ internal sealed class MainWindow : IDisposable
         }
 
         _repairing = true;
+        _hover = false;
+        _pressed = false;
         _result = null;
         _progressStep = 0;
         _progressTotal = RepairEngine.TotalSteps;
         _progressText = "正在准备修复…";
-
-        NativeMethods.EnableWindow(_hButton, false);
-        SetWindowTextSafe(_hButton, "正在修复…");
-        SetWindowTextSafe(_hStatus, _progressText);
-        NativeMethods.SendMessageW(_hProgress, PbmSetPos, IntPtr.Zero, IntPtr.Zero);
+        _progressShown = 0f;
+        _progressTarget = 0f;
+        Gfx.SetTimer(_hwnd, (IntPtr)1, 16, IntPtr.Zero);
+        Gfx.InvalidateRect(_hwnd, IntPtr.Zero, false);
 
         var thread = new Thread(RepairThreadProc)
         {
@@ -371,23 +618,13 @@ internal sealed class MainWindow : IDisposable
             NativeMethods.PostMessageW(_hwnd, WmAppDone, IntPtr.Zero, IntPtr.Zero);
     }
 
-    private void UpdateProgressUi()
-    {
-        var step = _progressStep;
-        var total = _progressTotal <= 0 ? RepairEngine.TotalSteps : _progressTotal;
-        var pos = Math.Clamp(step * 100 / total, 0, 100);
-        NativeMethods.SendMessageW(_hProgress, PbmSetPos, (IntPtr)pos, IntPtr.Zero);
-        var text = _progressText;
-        if (!string.IsNullOrEmpty(text))
-            SetWindowTextSafe(_hStatus, text);
-    }
-
     private void OnRepairFinished()
     {
         _repairing = false;
-        NativeMethods.EnableWindow(_hButton, true);
-        SetWindowTextSafe(_hButton, "一键修复");
-        NativeMethods.SendMessageW(_hProgress, PbmSetPos, (IntPtr)100, IntPtr.Zero);
+        _pressed = false;
+        Gfx.KillTimer(_hwnd, (IntPtr)1);
+        _progressShown = 0f;
+        _progressTarget = 0f;
 
         try
         {
@@ -398,12 +635,12 @@ internal sealed class MainWindow : IDisposable
             // 忽略刷新失败
         }
 
+        Gfx.InvalidateRect(_hwnd, IntPtr.Zero, false);
+        NativeMethods.UpdateWindow(_hwnd);
+
         var result = _result;
         if (result is null)
-        {
-            SetWindowTextSafe(_hStatus, BuildIdleStatus(_detection));
             return;
-        }
 
         var detail = new StringBuilder();
         if (result.Success)
@@ -423,14 +660,16 @@ internal sealed class MainWindow : IDisposable
         NativeMethods.MessageBoxW(_hwnd, detail.ToString().TrimEnd(),
             result.Success ? "修复成功" : "修复失败",
             (uint)(NativeMethods.MB_OK | (result.Success ? NativeMethods.MB_ICONINFORMATION : NativeMethods.MB_ICONERROR)));
-
-        SetWindowTextSafe(_hStatus, BuildIdleStatus(_detection));
     }
 
     public void Dispose()
     {
         DeleteFont(ref _fontTitle);
-        DeleteFont(ref _fontBody);
+        DeleteFont(ref _fontSubtitle);
+        DeleteFont(ref _fontLabel);
+        DeleteFont(ref _fontStatus);
+        DeleteFont(ref _fontDetail);
+        DeleteFont(ref _fontInfo);
         DeleteFont(ref _fontButton);
         DeleteFont(ref _fontSmall);
     }

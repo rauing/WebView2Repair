@@ -50,6 +50,8 @@ public sealed class DetectionResult
     public List<string> ResidualDirectories { get; } = new();
     public RuntimeStatus Status { get; set; }
     public string? InstalledVersion { get; set; }
+    public string StatusTitle { get; set; } = "";
+    public string StatusDetail { get; set; } = "";
     public string Summary { get; set; } = "";
 }
 
@@ -153,8 +155,10 @@ public static class WebView2Detector
 
         var valid = result.All.Where(x => x.KeyExists && x.IsValidVersion).ToList();
         var invalid = result.All.Where(x => x.KeyExists && !x.IsValidVersion).ToList();
+        var complete = valid.Where(x => x.FileExists).ToList();
 
-        if (valid.Count > 0 && valid.All(x => x.FileExists) && invalid.Count == 0)
+        // 对依赖 WebView2 的程序来说，机器级或当前用户级只要有一份可用的完整安装即可。
+        if (complete.Count > 0)
             result.Status = RuntimeStatus.Healthy;
         else if (valid.Count > 0 || invalid.Count > 0)
             result.Status = RuntimeStatus.Broken;
@@ -163,10 +167,13 @@ public static class WebView2Detector
         else
             result.Status = RuntimeStatus.NotInstalled;
 
-        result.InstalledVersion = valid.Where(x => x.FileExists).Select(x => x.Version).FirstOrDefault()
+        result.InstalledVersion = complete.Select(x => x.Version).FirstOrDefault()
                                   ?? valid.Select(x => x.Version).FirstOrDefault();
 
-        result.Summary = BuildSummary(result);
+        (result.StatusTitle, result.StatusDetail) = BuildStatusText(result, complete, valid);
+        result.Summary = string.IsNullOrWhiteSpace(result.StatusDetail)
+            ? result.StatusTitle
+            : result.StatusTitle + "\n" + result.StatusDetail;
         return result;
     }
 
@@ -238,40 +245,28 @@ public static class WebView2Detector
         }
     }
 
-    private static string BuildSummary(DetectionResult result)
+    private static (string Title, string Detail) BuildStatusText(
+        DetectionResult result, List<RegistrationInfo> complete, List<RegistrationInfo> valid)
     {
-        var lines = new List<string>();
-
-        var machine = result.All.Where(x => !x.Probe.IsPerUser && x.KeyExists && x.IsValidVersion).ToList();
-        var user = result.All.Where(x => x.Probe.IsPerUser && x.KeyExists && x.IsValidVersion).ToList();
-        var machineInvalid = result.All.Any(x => !x.Probe.IsPerUser && x.KeyExists && !x.IsValidVersion);
-        var userInvalid = result.All.Any(x => x.Probe.IsPerUser && x.KeyExists && !x.IsValidVersion);
-
-        if (machine.Count == 0)
-            lines.Add(machineInvalid ? "机器级：安装登记不完整（需修复）" : "机器级：未安装");
-        else
-            foreach (var r in machine)
-                lines.Add($"机器级：{DescribeRegistration(r)}");
-
-        if (user.Count == 0)
-            lines.Add(userInvalid ? "当前用户：安装登记不完整（需修复）" : "当前用户：未安装");
-        else
-            foreach (var r in user)
-                lines.Add($"当前用户：{DescribeRegistration(r)}");
-
-        if (machine.Count == 0 && user.Count == 0 && result.ResidualDirectories.Count > 0)
+        switch (result.Status)
         {
-            lines.Add("检测到 WebView2 残留目录，需要清理后重新安装。");
+            case RuntimeStatus.Healthy:
+            {
+                var version = complete.Select(x => x.Version).FirstOrDefault() ?? result.InstalledVersion ?? "";
+                return ("已安装且完整", string.IsNullOrWhiteSpace(version) ? "可正常使用" : $"版本 {version}");
+            }
+            case RuntimeStatus.Broken:
+            {
+                var version = valid.Select(x => x.Version).FirstOrDefault();
+                return string.IsNullOrWhiteSpace(version)
+                    ? ("安装登记异常", "需要清理残留登记后重新安装")
+                    : ("安装已损坏", $"版本 {version} · 程序文件缺失，需要修复");
+            }
+            case RuntimeStatus.Residual:
+                return ("存在残留文件", "未检测到完整可用的 WebView2 运行时");
+            default:
+                return ("未安装 WebView2 运行时", "点击一键修复将从微软官方下载并安装");
         }
-
-        return string.Join("\n", lines);
-    }
-
-    private static string DescribeRegistration(RegistrationInfo r)
-    {
-        return r.FileExists
-            ? $"{r.Version}（文件完整）"
-            : $"{r.Version}（程序文件缺失，安装已损坏）";
     }
 
     public static List<string> GetDefaultRoots()
