@@ -1,0 +1,128 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
+
+namespace WebView2Repair.Core;
+
+/// <summary>校验下载到的安装包必须带有有效的 Microsoft Corporation 数字签名。</summary>
+public static class InstallerVerifier
+{
+    private static readonly Guid WinTrustActionGenericVerifyV2 = new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+
+    public static bool Verify(string path, out string detail)
+    {
+        detail = "";
+        try
+        {
+            if (!File.Exists(path))
+            {
+                detail = "文件不存在";
+                return false;
+            }
+
+            var fileInfo = new FileInfo(path);
+            if (fileInfo.Length < 100_000)
+            {
+                detail = $"文件大小异常（{fileInfo.Length} 字节）";
+                return false;
+            }
+
+            var vi = FileVersionInfo.GetVersionInfo(path);
+            if (!string.Equals(vi.CompanyName, "Microsoft Corporation", StringComparison.OrdinalIgnoreCase))
+            {
+                detail = $"版本信息中的公司名称不是 Microsoft Corporation（{vi.CompanyName}）";
+                return false;
+            }
+
+            var productOk = (vi.ProductName?.Contains("Microsoft Edge Update", StringComparison.OrdinalIgnoreCase) ?? false)
+                            || (vi.FileDescription?.Contains("Microsoft Edge Update", StringComparison.OrdinalIgnoreCase) ?? false);
+            if (!productOk)
+            {
+                detail = $"版本信息中的产品名称异常（{vi.ProductName} / {vi.FileDescription}）";
+                return false;
+            }
+
+            X509Certificate signer;
+            try
+            {
+                signer = X509Certificate.CreateFromSignedFile(path);
+            }
+            catch (Exception ex)
+            {
+                detail = "无法读取数字签名：" + ex.Message;
+                return false;
+            }
+
+            if (!signer.Subject.Contains("CN=Microsoft Corporation", StringComparison.OrdinalIgnoreCase) ||
+                !signer.Subject.Contains("O=Microsoft Corporation", StringComparison.OrdinalIgnoreCase))
+            {
+                detail = "签名者不是 Microsoft Corporation：" + signer.Subject;
+                return false;
+            }
+
+            var hr = VerifyTrust(path);
+            if (hr != 0)
+            {
+                detail = $"WinVerifyTrust 校验失败（0x{hr:X8}）";
+                return false;
+            }
+
+            detail = $"签名有效；签名者：{signer.Subject}；产品：{vi.ProductName}；文件版本：{vi.FileVersion}";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            detail = "验签异常：" + ex.Message;
+            return false;
+        }
+    }
+
+    private static int VerifyTrust(string path)
+    {
+        var action = WinTrustActionGenericVerifyV2;
+        var pathPtr = IntPtr.Zero;
+        var fileInfoPtr = IntPtr.Zero;
+        var dataPtr = IntPtr.Zero;
+        try
+        {
+            pathPtr = Marshal.StringToCoTaskMemUni(path);
+
+            var fileInfo = new NativeMethods.WINTRUST_FILE_INFO
+            {
+                cbStruct = (uint)Marshal.SizeOf<NativeMethods.WINTRUST_FILE_INFO>(),
+                pcwszFilePath = pathPtr,
+                hFile = IntPtr.Zero,
+                pgKnownSubject = IntPtr.Zero
+            };
+            fileInfoPtr = Marshal.AllocHGlobal(Marshal.SizeOf<NativeMethods.WINTRUST_FILE_INFO>());
+            Marshal.StructureToPtr(fileInfo, fileInfoPtr, false);
+
+            var data = new NativeMethods.WINTRUST_DATA
+            {
+                cbStruct = (uint)Marshal.SizeOf<NativeMethods.WINTRUST_DATA>(),
+                dwUIChoice = NativeMethods.WTD_UI_NONE,
+                fdwRevocationChecks = NativeMethods.WTD_REVOKE_NONE,
+                dwUnionChoice = NativeMethods.WTD_CHOICE_FILE,
+                pFile = fileInfoPtr,
+                dwStateAction = NativeMethods.WTD_STATEACTION_VERIFY,
+                dwProvFlags = NativeMethods.WTD_CACHE_ONLY_URL_RETRIEVAL
+            };
+            dataPtr = Marshal.AllocHGlobal(Marshal.SizeOf<NativeMethods.WINTRUST_DATA>());
+            Marshal.StructureToPtr(data, dataPtr, false);
+
+            var hr = NativeMethods.WinVerifyTrust(IntPtr.Zero, ref action, dataPtr);
+
+            data.dwStateAction = NativeMethods.WTD_STATEACTION_CLOSE;
+            Marshal.StructureToPtr(data, dataPtr, false);
+            NativeMethods.WinVerifyTrust(IntPtr.Zero, ref action, dataPtr);
+
+            return hr;
+        }
+        finally
+        {
+            if (fileInfoPtr != IntPtr.Zero) Marshal.FreeHGlobal(fileInfoPtr);
+            if (dataPtr != IntPtr.Zero) Marshal.FreeHGlobal(dataPtr);
+            if (pathPtr != IntPtr.Zero) Marshal.FreeCoTaskMem(pathPtr);
+        }
+    }
+}
